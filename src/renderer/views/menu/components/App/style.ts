@@ -25,3 +25,40 @@ export const Buttons = styled.div`
   margin-top: 16px;
   float: right;
 `;
+
+export const TitleEditor = styled.form`
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  > label { margin-bottom: 10px; }
+  font-size: 13px;
+`;
+
+export const TitleInput = styled.input`
+  width: 100%;
+  height: 36px;
+  border: 1px solid #888;
+  border-radius: 4px;
+  padding: 0 8px;
+  color: inherit;
+  background: ${(props: any) => props.theme.dark ? '#383838' : '#fff'};
+  user-select: text;
+`;
+
+export const TitleActions = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  > button + button { margin-left: 8px; }
+`;
+
+export const ActionButton = styled.button`
+  min-width: 56px;
+  padding: 5px 10px;
+  border: 1px solid #888;
+  border-radius: 4px;
+  color: inherit;
+  background: ${(props: any) => props.theme.dark ? '#383838' : '#f5f5f5'};
+  cursor: pointer;
+  &:disabled { opacity: 0.45; cursor: default; }
+`;

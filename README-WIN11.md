@@ -4,9 +4,11 @@
 
 ## 已实现
 
+- 待下次明确要求构建：软件显示名为 Multrin，安装包与便携包统一命名为 Multrin.exe / Multrin.zip，版本号保留在内部元数据中用于升级识别。
+
 - 1.3.1-win11.2 修复：按标签 ID 释放对应软件；主进程移除标签不再反向请求关闭；退出时同步解除窗口归属并清理事件和快捷键；跳过已退出窗口及正在关闭的标签；取消图标选择不再报错。
 
-- 移除工具栏 ➕；左侧 ⠿ 用于移动主窗口，标签支持拖动排序，松手后切换软件。
+- 移除工具栏 ➕；工具栏右侧随主题变色的六点拖动区用于移动主窗口，标签支持拖动排序，松手后切换软件。
 - 上一个标签：Ctrl+Shift+Tab；下一个标签：Ctrl+Tab。
 
 - 每个标签仅对应一个软件窗口；拖入其他窗口时新建标签，取消同一标签内的多软件分屏。
@@ -65,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\BUILD-WINDOWS.ps1
 ## GitHub 自动构建配置
 
 仓库：https://github.com/kangjianqun/Multrin-Win11 。工作流位于 `.github/workflows/build.yml`。
-仅在 main 推送或手动触发时使用标准 Windows 2022 运行器构建 x64 安装包及 ZIP。
+仅在手动触发时使用标准 Windows 2022 运行器构建 x64 安装包及 ZIP；推送代码不自动构建。
 Node 12.22.12 + Yarn 1.22.22 + frozen yarn.lock 保留上游依赖版本；iohook 仅下载 Windows x64 目标。
 使用 GitHub 内置身份，工作流仅申请 contents:read；无需设置旧工作流的 `token` 或 macOS 证书。
 成功产物在 Actions 对应运行页面的 Artifacts 中，保留 14 天。首次通过原生加载检查的成功构建：https://github.com/kangjianqun/Multrin-Win11/actions/runs/50946565503 。

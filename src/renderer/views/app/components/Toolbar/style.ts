@@ -9,7 +9,7 @@ export const StyledToolbar = styled.div`
   z-index: 100;
   display: flex;
   flex-flow: row;
-  color: rgba(0, 0, 0, 0.8);
+  color: ${(props: any) => props.theme.foreground};
   width: 100%;
   height: ${TOOLBAR_HEIGHT}px;
 
@@ -18,11 +18,13 @@ export const StyledToolbar = styled.div`
 
 export const WindowDragHandle = styled.div`
   -webkit-app-region: drag;
-  flex: 0 0 36px;
+  flex: 0 0 56px;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   user-select: none;
-  opacity: 0.6;
+  color: ${(props: any) => props.theme.foreground};
+  opacity: 0.75;
+  svg { pointer-events: none; }
 `;

@@ -22,7 +22,6 @@ const onMenuClick = () => {
 export const Toolbar = observer(() => {
   return (
     <StyledToolbar>
-      <WindowDragHandle title="拖动此处移动 Multrin 窗口">⠿</WindowDragHandle>
       <Tabbar />
       {store.attachmentError && (
         <button type="button" style={{ WebkitAppRegion: 'no-drag', flexShrink: 0 }}
@@ -38,6 +37,13 @@ export const Toolbar = observer(() => {
           onClick={onUpdateClick}
         />
       )}
+      <WindowDragHandle title="拖动此处移动 Multrin 窗口" aria-label="移动主窗口">
+        <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true" focusable="false">
+          <circle cx="5" cy="4" r="1.5" /><circle cx="11" cy="4" r="1.5" />
+          <circle cx="5" cy="9" r="1.5" /><circle cx="11" cy="9" r="1.5" />
+          <circle cx="5" cy="14" r="1.5" /><circle cx="11" cy="14" r="1.5" />
+        </svg>
+      </WindowDragHandle>
       <ToolbarButton
         icon={icons.more}
         size={18}
