@@ -32,6 +32,14 @@ jobs:
           node-version: '12.22.12'
           package-manager-cache: false
 
+      - name: Set up Python for native modules
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Update npm native build toolchain
+        run: npm install --global npm@8.19.4
+
       - name: Install locked dependencies
         run: |
           npm install --global yarn@1.22.22
