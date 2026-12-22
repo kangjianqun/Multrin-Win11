@@ -22,7 +22,7 @@ for (const name of ['extract-file-icon', 'node-window-manager']) {
   console.log('Building native module:', name, 'for Electron', electronVersion);
   const result = spawnSync(process.execPath, [
     gyp, 'rebuild', '--directory=' + directory,
-    '--target=' + electronVersion, '--arch=x64',
+    '--target=' + electronVersion, '--arch=x64', '--force-process-config',
     '--dist-url=https://electronjs.org/headers',
   ], { stdio: 'inherit', env: { ...process.env, npm_config_runtime: 'electron' } });
   if (result.error) throw result.error;
