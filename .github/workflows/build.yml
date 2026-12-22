@@ -38,7 +38,15 @@ jobs:
           python-version: '3.11'
 
       - name: Update npm native build toolchain
-        run: npm install --global npm@8.19.4
+        run: |
+          $nodeDirectory = Split-Path (Get-Command node).Source
+          npm install --global --prefix "$nodeDirectory" npm@8.19.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gyp = Join-Path $nodeDirectory 'node_modules/npm/node_modules/node-gyp/bin/node-gyp.js'
+          "npm_config_node_gyp=$gyp" >> $env:GITHUB_ENV
+          "npm_config_msvs_version=2022" >> $env:GITHUB_ENV
+          npm --version
+          node $gyp --version
 
       - name: Install locked dependencies
         run: |
