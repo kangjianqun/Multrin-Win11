@@ -40,7 +40,7 @@ jobs:
       - name: Update npm native build toolchain
         run: |
           $nodeDirectory = Split-Path (Get-Command node).Source
-          npm install --global --prefix "$nodeDirectory" npm@8.19.4
+          npm install --global --force --prefix "$nodeDirectory" npm@8.19.4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $gyp = Join-Path $nodeDirectory 'node_modules/npm/node_modules/node-gyp/bin/node-gyp.js'
           "npm_config_node_gyp=$gyp" >> $env:GITHUB_ENV
