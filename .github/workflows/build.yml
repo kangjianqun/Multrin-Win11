@@ -62,6 +62,11 @@ jobs:
       - name: Rebuild native modules for Electron
         run: yarn rebuild
 
+      - name: Load native modules in Electron
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          .\node_modules\.bin\electron.cmd -e "require('iohook'); require('node-window-manager'); require('extract-file-icon'); console.log('Native dependencies loaded successfully'); process.exit(0)"
+
       - name: Run regression tests
         run: yarn test
 
