@@ -40,7 +40,12 @@ jobs:
       - name: Update npm native build toolchain
         run: |
           $nodeDirectory = Split-Path (Get-Command node).Source
-          npm install --global --force --prefix "$nodeDirectory" npm@8.19.4
+          $npmArchive = Join-Path $env:RUNNER_TEMP 'npm-8.19.4.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/npm/-/npm-8.19.4.tgz' -OutFile $npmArchive
+          $npmDirectory = Join-Path $nodeDirectory 'node_modules/npm'
+          Remove-Item $npmDirectory -Recurse -Force
+          New-Item -ItemType Directory -Path $npmDirectory | Out-Null
+          tar -xzf $npmArchive -C $npmDirectory --strip-components=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $gyp = Join-Path $nodeDirectory 'node_modules/npm/node_modules/node-gyp/bin/node-gyp.js'
           "npm_config_node_gyp=$gyp" >> $env:GITHUB_ENV
