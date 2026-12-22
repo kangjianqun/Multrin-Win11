@@ -1,0 +1,15 @@
+node_modules
+*.log
+*.log*
+build
+dist
+.vscode
+.vs
+.DS_Store
+.awcache
+main.js
+main.js.map
+.fusebox
+
+# Upstream demonstration animation is not needed to build the application.
+screenshots/screen1.gif
