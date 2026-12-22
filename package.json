@@ -31,7 +31,7 @@
     "compile": "node scripts/compile.js",
     "lint": "eslint \"src/**/*.ts*\" \"src/**/*.tsx*\"",
     "lint-fix": "npm run lint -- --fix",
-    "rebuild": "electron-builder install-app-deps",
+    "rebuild": "node scripts/rebuild-native.js",
     "test": "node tests/drag-regression.cjs",
     "package-win-local": "npm run build && electron-builder --win --x64 --publish never"
   },

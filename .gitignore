@@ -13,3 +13,6 @@ main.js.map
 
 # Upstream demonstration animation is not needed to build the application.
 screenshots/screen1.gif
+
+# Local diagnostics and scratch files.
+work/
