@@ -1,6 +1,6 @@
 # Multrin Win11 第一轮修改版
 
-这是基于 https://github.com/sentialx/multrin 的源码修改版，保留原项目 GPL-3.0 许可证、作者信息及源码。上游源码于 2026-12-21 下载自 master 压缩包。不是已通过 Windows 11 验收的成品，也尚未生成可运行的 EXE。
+这是基于 https://github.com/sentialx/multrin 的源码修改版，保留原项目 GPL-3.0 许可证、作者信息及源码。上游源码于 2026-12-21 下载自 master 压缩包。已通过 GitHub Windows x64 自动编译、原生模块加载检查和打包，已有 EXE 安装包。Windows 11 实际交互兼容性仍待验收。
 
 ## 已实现
 
@@ -21,7 +21,7 @@
 
 在 macOS 上使用项目原版 TypeScript 3.8.3 完成 58 个 TS/TSX 文件的语法/转译检查；模拟回归测试 8 项通过。
 
-模拟测试代替了 Electron、iohook 和 node-window-manager，验证事件时序和异常清理，不能验证真实窗口挂接、权限差异、缩放、键盘输入或原生模块阻塞。尚未安装完整依赖、完成依赖类型检查、Windows 编译或 Windows 11 实测。
+模拟测试代替了 Electron、iohook 和 node-window-manager，验证事件时序和异常清理，不能验证真实窗口挂接、权限差异、缩放、键盘输入或原生模块阻塞。现已在 GitHub Windows 2022 运行器安装完整依赖，显式编译原生模块，使用 Electron 实际加载 iohook、node-window-manager、extract-file-icon 成功；8 项模拟回归测试通过，并生成 x64 NSIS 安装包和便携 ZIP。尚未完成完整依赖类型检查、Windows 11 人工交互实测或真实软件拖入验收。
 
 特别注意：上游同步原生调用如果本身阻塞，本轮 JS 异常处理不能中断它，也没有声称实现真正的原生调用超时。接下来须结合实际失败软件及日志定位，必要时改造原生层。
 
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File .\BUILD-WINDOWS.ps1
 
 脚本只构建，不上传或发布。成功后产物在 `dist/`。
 
-工程沿用 2020 年上游 Electron 8、iohook 0.6.5、node-window-manager 2.2.1 等旧依赖；Windows 构建工具链尚未验证。上游配置指向 Node ABI 72 / Electron ABI 76，依赖安装和原生编译可能需要匹配的历史 Node、Visual Studio C++ 和 Python 环境。不要假定当前最新版 Node 能直接构建。第一轮源码交付不代表已解决旧依赖在 Win11 上的安装问题；依赖失败时保留终端完整日志，再根据具体报错调整工具链或迁移原生依赖。
+工程沿用 2020 年上游 Electron 8、iohook 0.6.5、node-window-manager 2.2.1 等旧依赖；GitHub 自动构建工具链已验证；本地构建仍需配置相同工具版本。上游配置指向 Node ABI 72 / Electron ABI 76，依赖安装和原生编译可能需要匹配的历史 Node、Visual Studio C++ 和 Python 环境。不要假定当前最新版 Node 能直接构建。GitHub 工作流使用 npm 8.19.4（内置 node-gyp 9.1.0）、Python 3.11、Visual Studio 2022。`scripts/rebuild-native.js` 显式编译 N-API 模块并兼容旧 Electron 头文件；打包时关闭重复重建，避免原生输出被清理。本地构建请先配置同样的工具链；若失败，保留完整日志。
 
 已经安装依赖后，可分别执行 `npm test`、`npm run build` 和 `npm run package-win-local`。
 
@@ -61,4 +61,6 @@ powershell -ExecutionPolicy Bypass -File .\BUILD-WINDOWS.ps1
 仅在 main 推送或手动触发时使用标准 Windows 2022 运行器构建 x64 安装包及 ZIP。
 Node 12.22.12 + Yarn 1.22.22 + frozen yarn.lock 保留上游依赖版本；iohook 仅下载 Windows x64 目标。
 使用 GitHub 内置身份，工作流仅申请 contents:read；无需设置旧工作流的 `token` 或 macOS 证书。
-成功产物在 Actions 对应运行页面的 Artifacts 中，保留 14 天。首次远程执行结果以实际日志为准。
+成功产物在 Actions 对应运行页面的 Artifacts 中，保留 14 天。首次通过原生加载检查的成功构建：https://github.com/kangjianqun/Multrin-Win11/actions/runs/50946565503 。
+安装包下载：https://github.com/kangjianqun/Multrin-Win11/actions/runs/50946565503/artifacts/17500872102 。
+该产物保留到 2027-01-05；过期后通过 Run workflow 重新构建。此前仅打包成功但未通过原生加载检查的旧产物不建议使用。
