@@ -30,9 +30,10 @@ export class PopupWindow extends BrowserWindow {
       this.loadURL(join('file://', app.getAppPath(), `build/${name}.html`));
     }
 
-    ipcMain.on(`get-window-id-${this.id}`, e => {
-      e.returnValue = this.appWindow.id;
-    });
+    const getWindowId = (e: any) => { e.returnValue = this.appWindow.id; };
+    const channel = `get-window-id-${this.id}`;
+    ipcMain.on(channel, getWindowId);
+    this.once('closed', () => ipcMain.removeListener(channel, getWindowId));
 
     this.setParentWindow(this.appWindow);
   }

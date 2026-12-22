@@ -1,7 +1,7 @@
 # Multrin Win11 修改版
 
 基于 [sentialx/multrin](https://github.com/sentialx/multrin)，保留上游 GPL-3.0 许可与作者信息。
-本轮增加可见的拖入开关并修复拖入事件状态异常；实际 Windows 兼容性仍待验证。
+“允许拖入窗口”开关位于右上角 ⋯ 菜单中，默认关闭；本轮同时修复拖入事件状态异常，实际 Windows 兼容性仍待验证。
 
 ## 下载 Windows 安装包
 

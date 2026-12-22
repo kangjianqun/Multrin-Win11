@@ -17,9 +17,10 @@ export class MenuWindow extends PopupWindow {
       width: WIDTH,
     } as any);
 
-    ipcMain.on(`hide-${this.id}`, () => {
-      this.hide();
-    });
+    const hideMenu = () => this.hide();
+    const channel = `hide-${this.id}`;
+    ipcMain.on(channel, hideMenu);
+    this.once('closed', () => ipcMain.removeListener(channel, hideMenu));
 
     this.on('blur', () => {
       this.hide();

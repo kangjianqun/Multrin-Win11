@@ -4,6 +4,7 @@ import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 import { platform } from 'os';
 
 export const StyledToolbar = styled.div`
+  -webkit-app-region: drag;
   position: relative;
   z-index: 100;
   display: flex;
@@ -13,4 +14,15 @@ export const StyledToolbar = styled.div`
   height: ${TOOLBAR_HEIGHT}px;
 
   padding-left: ${platform() === 'darwin' ? 78 : 0}px;
+`;
+
+export const WindowDragHandle = styled.div`
+  -webkit-app-region: drag;
+  flex: 0 0 36px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  opacity: 0.6;
 `;

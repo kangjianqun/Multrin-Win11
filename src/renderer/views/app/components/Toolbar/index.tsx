@@ -3,7 +3,7 @@ import * as React from 'react';
 import { platform } from 'os';
 
 import store from '~/renderer/views/app/store';
-import { StyledToolbar } from './style';
+import { StyledToolbar, WindowDragHandle } from './style';
 import { Tabbar } from '../Tabbar';
 import { ToolbarButton } from '../ToolbarButton';
 import { icons } from '../../constants';
@@ -22,19 +22,8 @@ const onMenuClick = () => {
 export const Toolbar = observer(() => {
   return (
     <StyledToolbar>
+      <WindowDragHandle title="拖动此处移动 Multrin 窗口">⠿</WindowDragHandle>
       <Tabbar />
-      <button
-        type="button"
-        aria-pressed={store.attachingEnabled}
-        title={store.attachmentError || '控制是否允许添加外部窗口；不影响已添加窗口的调整'}
-        style={{ WebkitAppRegion: 'no-drag', flexShrink: 0, cursor: 'pointer',
-          marginRight: 8, padding: '4px 8px', border: '1px solid #888',
-          borderRadius: 4, color: store.foreground,
-          background: store.attachingEnabled ? '#267244' : store.background }}
-        onClick={() => ipcRenderer.send(`toggle-attaching-${store.windowId}`, !store.attachingEnabled)}
-      >
-        {store.attachingEnabled ? '允许拖入：开' : '允许拖入：关'}
-      </button>
       {store.attachmentError && (
         <button type="button" style={{ WebkitAppRegion: 'no-drag', flexShrink: 0 }}
           title={store.attachmentError}

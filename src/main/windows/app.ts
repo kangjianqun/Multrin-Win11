@@ -14,7 +14,7 @@ import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 import { ProcessWindow } from '../process-window';
 import { Container } from '../container';
 import * as fileIcon from 'extract-file-icon';
-import { iohook } from '..';
+import { iohook, appWindows } from '..';
 import { MenuWindow } from './menu';
 import Vibrant = require('node-vibrant');
 
@@ -38,13 +38,14 @@ export class AppWindow extends BrowserWindow {
   public draggedIn = false;
   public detached = false;
   public willAttachWindow = false;
-  public willSplitWindow = false;
   public isMoving = false;
   public isUpdatingContentBounds = false;
 
   public interval: any;
 
   private height = 700;
+  private captureDisposers: Array<() => void> = [];
+  private registeredShortcuts = new Set<string>();
 
   private attachingEnabled = false;
   private mouseDown = false;
@@ -70,14 +71,15 @@ export class AppWindow extends BrowserWindow {
       icon: resolve(app.getAppPath(), 'static/app-icons/icon.png'),
     });
 
+    this.once('closed', () => {
+      const index = appWindows.indexOf(this);
+      if (index !== -1) appWindows.splice(index, 1);
+    });
+
     const { x, y } = screen.getCursorScreenPoint();
     const currentDisplay = screen.getDisplayNearestPoint({ x, y });
     this.setPosition(currentDisplay.workArea.x, currentDisplay.workArea.y);
     this.center();
-
-    process.on('uncaughtException', (error) => {
-      console.error(error);
-    });
 
     if (process.env.ENV === 'dev') {
       this.webContents.openDevTools({ mode: 'detach' });
@@ -122,37 +124,41 @@ export class AppWindow extends BrowserWindow {
 
     this.on('close', () => {
       clearInterval(this.interval);
-
+      this.resetDragState();
+      for (const dispose of this.captureDisposers) dispose();
+      this.captureDisposers = [];
+      for (const accelerator of this.registeredShortcuts) globalShortcut.unregister(accelerator);
+      this.registeredShortcuts.clear();
+      // Release ownership synchronously, before destroying the host window.
       for (const container of [...this.containers]) {
         for (const window of [...container.windows]) {
-          window.show();
-          container.detachWindow(window);
+          try { window.detach(true); } catch (error) { console.error(error); }
         }
       }
     });
 
-    this.interval = setInterval(this.intervalCallback, 100);
+    this.interval = setInterval(() => this.intervalCallback(), 100);
 
-    ipcMain.on('select-window', (e, id: number) => {
+    this.listen(ipcMain, 'select-window', (e: any, id: number) => {
       this.selectContainer(this.containers.find((x) => x.id === id));
     });
 
-    ipcMain.on('new-tab', () => {
+    this.listen(ipcMain, 'new-tab', () => {
       this.newTab().catch((error) => this.reportAttachmentError(error));
     });
 
-    ipcMain.on('detach-window', (e, id: number) => {
-      for (const container of this.containers) {
-        container.removeWindow(id, true);
-      }
+    this.listen(ipcMain, 'detach-window', (e: any, id: number) => {
+      const container = this.containers.find((item) => item.id === id);
+      if (!container) return;
+      for (const window of [...container.windows]) container.removeWindow(window.id, true);
       this.draggedWindow = null;
     });
 
-    ipcMain.on(`menu-toggle-${this.id}`, () => {
+    this.listen(ipcMain, `menu-toggle-${this.id}`, () => {
       this.menu.toggle();
     });
 
-    ipcMain.on(`toggle-attaching-${this.id}`, (e, value) => {
+    this.listen(ipcMain, `toggle-attaching-${this.id}`, (e: any, value: boolean) => {
       if (typeof value !== 'boolean') return;
       this.attachingEnabled = value;
       if (!value) this.cancelPendingAttachment();
@@ -160,30 +166,29 @@ export class AppWindow extends BrowserWindow {
       this.menu.webContents.send('attaching-state', value);
     });
 
-    ipcMain.on(`get-attaching-${this.id}`, (e) => {
+    this.listen(ipcMain, `get-attaching-${this.id}`, (e: any) => {
       e.returnValue = this.attachingEnabled;
     });
 
-    ipcMain.on(`get-title-${this.id}`, (e) => {
+    this.listen(ipcMain, `get-title-${this.id}`, (e: any) => {
       e.returnValue = this.getTitle();
     });
 
-    ipcMain.on(`set-title-${this.id}`, (e, title) => {
+    this.listen(ipcMain, `set-title-${this.id}`, (e: any, title: string) => {
       this.setTitle(title);
     });
 
-    ipcMain.on(`change-icon-${this.id}`, async () => {
+    this.listen(ipcMain, `change-icon-${this.id}`, async () => {
       const dialogRes = await dialog.showOpenDialog(this, {
         filters: [{ name: 'All Files', extensions: ['*'] }],
       });
 
+      if (this.isDestroyed() || dialogRes.canceled || !dialogRes.filePaths.length) return;
       this.setIcon(nativeImage.createFromPath(dialogRes.filePaths[0]));
     });
 
-    windowManager.on('window-activated', (window: Window) => {
+    this.listen(windowManager, 'window-activated', (window: Window) => {
       this.controlShortcuts(window.id);
-
-      if (!this.isFocused()) return;
 
       for (const container of this.containers) {
         if (container.windows.find((x) => x.id === window.id)) {
@@ -193,7 +198,7 @@ export class AppWindow extends BrowserWindow {
       }
     });
 
-    iohook.on('mousedown', ({ x, y, button }: any) => {
+    this.listen(iohook, 'mousedown', ({ x, y, button }: any) => {
       if (button !== 1 || this.isMinimized()) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
@@ -234,7 +239,7 @@ export class AppWindow extends BrowserWindow {
       }, 50);
     });
 
-    iohook.on('mousedrag', async (e: any) => {
+    this.listen(iohook, 'mousedrag', async (e: any) => {
       if (!this.mouseDown) return;
       try {
         this.mouseDragWindow(e);
@@ -244,7 +249,7 @@ export class AppWindow extends BrowserWindow {
       }
     });
 
-    iohook.on('mouseup', async (e: any) => {
+    this.listen(iohook, 'mouseup', async (e: any) => {
       if (e.button !== 1) return;
       this.mouseDown = false;
       ++this.dragSequence;
@@ -252,7 +257,7 @@ export class AppWindow extends BrowserWindow {
         if (this.draggedWindow) this.mouseDragWindow(e);
         this.isMoving = false;
 
-        if (process.platform === 'win32' && this.isFocused()) {
+        if (process.platform === 'win32' && this.isFocused() && this.draggedWindow) {
           if (this.selectedContainer) {
             for (const w of this.selectedContainer.windows) {
               w.bringToTop();
@@ -283,10 +288,8 @@ export class AppWindow extends BrowserWindow {
 
           if (this.willAttachWindow) {
             this.attachNewContainer(this.draggedContainer, this.draggedWindow);
-          } else if (this.willSplitWindow && !this.detached) {
-            this.willSplitWindow = false;
-
-            if (this.selectedContainer) this.selectedContainer.rearrangeWindows();
+          } else if (!this.detached && this.selectedContainer) {
+            this.selectedContainer.rearrangeWindows();
           }
         }
 
@@ -296,6 +299,11 @@ export class AppWindow extends BrowserWindow {
         this.resetDragState();
       }
     });
+  }
+
+  private listen(emitter: any, event: string, listener: (...args: any[]) => void) {
+    emitter.on(event, listener);
+    this.captureDisposers.push(() => emitter.removeListener(event, listener));
   }
 
   private cancelPendingAttachment() {
@@ -317,7 +325,6 @@ export class AppWindow extends BrowserWindow {
     }
     this.draggedWindow = null;
     this.detached = false;
-    this.willSplitWindow = false;
   }
 
   private reportAttachmentError(error: Error) {
@@ -345,40 +352,38 @@ export class AppWindow extends BrowserWindow {
       this.isFocused()
     ) {
       if (!globalShortcut.isRegistered(accelerator)) {
-        globalShortcut.register(accelerator, () => {
+        if (globalShortcut.register(accelerator, () => {
           callback();
-        });
+        })) this.registeredShortcuts.add(accelerator);
       }
-    } else if (globalShortcut.isRegistered(accelerator)) {
+    } else if (this.registeredShortcuts.has(accelerator)) {
       globalShortcut.unregister(accelerator);
+      this.registeredShortcuts.delete(accelerator);
     }
   }
 
-  private intervalCallback = () => {
+  private intervalCallback() {
     if (!this.isMinimized()) {
-      for (const container of this.containers) {
-        if (!container) return;
-
-        if (container.windows.length === 1) {
-          const window = container.windows[0];
-          const title = window.getTitle();
-          if (window.lastTitle !== title) {
-            this.webContents.send('update-tab-title', {
-              id: container.id,
-              title,
-            });
-            window.lastTitle = title;
-          }
-        }
-
-        for (const window of container.windows) {
-          if (!window.isWindow()) {
-            container.removeWindow(window.id);
+      for (const container of [...this.containers]) {
+        if (!container) continue;
+        for (const window of [...container.windows]) {
+          try {
+            if (!window.isWindow()) {
+              container.removeWindow(window.id);
+              continue;
+            }
+            const title = window.getTitle();
+            if (window.lastTitle !== title) {
+              this.webContents.send('update-tab-title', { id: container.id, title });
+              window.lastTitle = title;
+            }
+          } catch (error) {
+            console.error('Cannot refresh hosted window:', error);
           }
         }
       }
     }
-  };
+  }
 
   public mouseDragWindow(e: any) {
     if (
@@ -398,9 +403,9 @@ export class AppWindow extends BrowserWindow {
 
       contentBounds.y -= TOOLBAR_HEIGHT;
 
-      if (this.containers.length > 0) {
-        contentBounds.height = TOOLBAR_HEIGHT;
-      }
+      // Every accepted external window gets a new tab, including drops over
+      // the content area. Never merge it into the selected tab.
+      contentBounds.height += TOOLBAR_HEIGHT;
 
       const windowAttached =
         this.selectedContainer &&
@@ -436,6 +441,7 @@ export class AppWindow extends BrowserWindow {
             this.draggedWindow.lastBounds = winBounds;
           });
         } else if (
+          windowAttached &&
           !this.draggedWindow.resizing &&
           (winBounds.x !== lastBounds.x || winBounds.y !== lastBounds.y) &&
           winBounds.width === lastBounds.width &&
@@ -443,9 +449,6 @@ export class AppWindow extends BrowserWindow {
           realY - winBounds.y <= 42
         ) {
           this.selectedContainer.dragWindow(this.draggedWindow, e);
-          if (!this.detached) {
-            this.willSplitWindow = true;
-          }
         }
       }
 
@@ -514,6 +517,9 @@ export class AppWindow extends BrowserWindow {
 
   public attachNewContainer(container: Container, win: ProcessWindow) {
     if (!container || !win || !win.isWindow()) throw new Error('Window no longer exists');
+    if (container.windows.length !== 1 || container.windows[0].id !== win.id) {
+      throw new Error('Each tab must contain exactly one window');
+    }
     if (this.containers.includes(container)) return;
     if (platform() === 'win32') {
       const handle = this.getNativeWindowHandle().readInt32LE(0);
@@ -609,7 +615,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   public selectContainer(container: Container) {
-    if (!container) return;
+    if (!container || !this.containers.includes(container)) return;
 
     if (this.selectedContainer) {
       if (container.id === this.selectedContainer.id) {

@@ -38,7 +38,7 @@ export class Tab {
   public _inputVisible = false;
 
   public left = 0;
-  public tempPosition = pos++;
+  public tempPosition = this.position;
   public isClosing = false;
   public ref = React.createRef<HTMLDivElement>();
   public inputRef = React.createRef<HTMLInputElement>();
@@ -107,6 +107,7 @@ export class Tab {
 
   public get nextTab() {
     const tabs = store.tabsStore.tabs
+      .filter((tab) => !tab.isClosing)
       .slice()
       .sort((a, b) => a.position - b.position);
 
@@ -117,6 +118,7 @@ export class Tab {
 
   public get previousTab() {
     const tabs = store.tabsStore.tabs
+      .filter((tab) => !tab.isClosing)
       .slice()
       .sort((a, b) => a.position - b.position);
 
@@ -188,12 +190,14 @@ export class Tab {
     this.width = width;
   }
 
-  public close() {
+  public close(notifyHost = true) {
+    if (this.isClosing) return;
     const tabs = store.tabsStore.tabs
+      .filter((tab) => !tab.isClosing)
       .slice()
       .sort((a, b) => a.position - b.position);
 
-    ipcRenderer.send('detach-window', this.id);
+    if (notifyHost) ipcRenderer.send('detach-window', this.id);
 
     const selected = store.tabsStore.selectedTabId === this.id;
 
@@ -231,6 +235,7 @@ export class Tab {
     }
 
     this.removeTimeout = setTimeout(() => {
+      if (this.favicon) URL.revokeObjectURL(this.favicon);
       store.tabsStore.removeTab(this);
     }, TAB_ANIMATION_DURATION * 1000);
   }

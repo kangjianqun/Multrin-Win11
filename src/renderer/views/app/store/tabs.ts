@@ -50,8 +50,10 @@ export class TabsStore {
   };
 
   public constructor() {
-    window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('pointerup', this.onMouseUp);
+    window.addEventListener('pointercancel', this.cancelDrag);
+    window.addEventListener('blur', this.cancelDrag);
+    window.addEventListener('pointermove', this.onMouseMove);
     window.addEventListener('resize', this.onResize);
 
     this.rearrangeTabsTimer.interval = setInterval(() => {
@@ -85,7 +87,7 @@ export class TabsStore {
     ipcRenderer.on('remove-tab', (e: any, id: number) => {
       const tab = this.getTabById(id);
       if (tab) {
-        tab.close();
+        tab.close(false);
       }
     });
 
@@ -126,7 +128,7 @@ export class TabsStore {
       .slice()
       .sort((a, b) => a.position - b.position);
 
-    const tab = tabs[0];
+    const tab = tabs.find((item) => !item.isClosing);
 
     return tab;
   }
@@ -136,7 +138,7 @@ export class TabsStore {
       .slice()
       .sort((a, b) => a.position - b.position);
 
-    const tab = tabs[tabs.length - 1];
+    const tab = tabs.filter((item) => !item.isClosing).pop();
 
     return tab;
   }
@@ -223,10 +225,7 @@ export class TabsStore {
       left += tab.width + TABS_PADDING;
     }
 
-    store.addTab.setLeft(
-      Math.min(left, containerWidth + TABS_PADDING),
-      animation,
-    );
+
   }
 
   public replaceTab(firstTab: Tab, secondTab: Tab) {
@@ -241,6 +240,7 @@ export class TabsStore {
   public getTabsToReplace(callingTab: Tab, direction: string) {
     let tabs = this.tabs
       .slice()
+      .filter((tab) => !tab.isClosing)
       .sort((a, b) => a.tempPosition - b.tempPosition);
 
     const index = tabs.indexOf(callingTab);
@@ -268,26 +268,28 @@ export class TabsStore {
     }
   }
 
-  public onMouseUp = () => {
-    const selectedTab = this.selectedTab;
+  public onMouseUp = () => this.finishDrag(true);
 
+  public cancelDrag = () => this.finishDrag(false);
+
+  private finishDrag(select: boolean) {
+    if (!this.isDragging || !this.draggedTab) return;
+    const tab = this.draggedTab;
     this.isDragging = false;
-
-    for (const tab of this.tabs) {
-      tab.position = tab.tempPosition;
+    this.draggedTab = null;
+    for (const item of this.tabs) {
+      if (select) item.position = item.tempPosition;
+      else item.tempPosition = item.position;
     }
-
+    tab.isDragging = false;
     this.setTabsLefts(true);
-
-    if (selectedTab) {
-      selectedTab.isDragging = false;
-    }
-  };
+    if (select && !tab.isClosing) tab.select();
+  }
 
   public onMouseMove = (e: any) => {
     const { draggedTab } = this;
 
-    if (this.isDragging) {
+    if (this.isDragging && draggedTab && this.containerRef.current) {
       const container = this.containerRef;
       const {
         tabStartX,
@@ -312,20 +314,10 @@ export class TabsStore {
 
       let left = Math.max(0, newLeft);
 
-      if (
-        newLeft + draggedTab.width >
-        boundingRect.width +
-          boundingRect.left +
-          container.current.scrollLeft -
-          2 * TABS_PADDING
-      ) {
-        left =
-          boundingRect.width +
-          boundingRect.left +
-          container.current.scrollLeft -
-          draggedTab.width -
-          2 * TABS_PADDING;
-      }
+      const maxLeft = Math.max(0,
+        boundingRect.width + container.current.scrollLeft - draggedTab.width - 2 * TABS_PADDING,
+      );
+      left = Math.min(left, maxLeft);
 
       draggedTab.setLeft(left, false);
 
@@ -379,7 +371,5 @@ export class TabsStore {
     }
   }
 
-  public newTab() {
-    ipcRenderer.send('new-tab');
-  }
+
 }

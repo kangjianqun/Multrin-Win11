@@ -38,28 +38,11 @@ export class ProcessWindow extends Window {
 
   public detach(mouseup = false) {
     const handler = () => {
-      setTimeout(() => {
-        const b = this.getBounds();
-        const a = this.parentWindow.getBounds();
-
-        if (
-          b.x < a.x ||
-          b.x > a.x + a.width ||
-          b.y < a.y ||
-          b.y > a.y + a.height
-        ) {
-          this.setBounds({
-            width: this.initialBounds.width,
-            height: this.initialBounds.height,
-          });
-        }
-
-        if (process.platform === 'win32') {
-          this.parentWindow.window.bringToTop();
-          this.setOwner(null);
-          this.bringToTop();
-        }
-      }, 50);
+      if (!this.isWindow()) return;
+      // Do not depend on the host still existing when a delayed drag ends.
+      if (process.platform === 'win32') this.setOwner(null);
+      this.setBounds({ width: this.initialBounds.width, height: this.initialBounds.height });
+      this.show();
     };
 
     if (mouseup) {

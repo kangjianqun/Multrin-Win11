@@ -74,14 +74,17 @@ const onCloseMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
   e.stopPropagation();
 };
 
-const onMouseDown = (tab: Tab) => (e: React.MouseEvent<HTMLDivElement>) => {
+const onPointerDown = (tab: Tab) => (e: React.PointerEvent<HTMLDivElement>) => {
   const { pageX } = e;
 
   if (e.button !== 0) return;
 
-  tab.select();
-
-  store.tabsStore.lastMouseX = 0;
+  e.preventDefault();
+  e.currentTarget.setPointerCapture(e.pointerId);
+  // Keep focus in the toolbar until release, otherwise the hosted app can
+  // steal subsequent pointer events while this tab is being reordered.
+  for (const item of store.tabsStore.tabs) item.tempPosition = item.position;
+  store.tabsStore.lastMouseX = pageX;
   store.tabsStore.isDragging = true;
   store.tabsStore.mouseStartX = pageX;
   store.tabsStore.tabStartX = tab.left;
@@ -131,6 +134,7 @@ const Content = observer(({ tab }: { tab: Tab }) => {
         />
       )}
       <StyledInput
+        onPointerDown={(e) => e.stopPropagation()}
         onBlur={onInputBlur(tab)}
         onKeyDown={onKeyDown(tab)}
         ref={tab.inputRef}
@@ -152,6 +156,7 @@ const Close = observer(({ tab }: { tab: Tab }) => {
   return (
     <StyledClose
       onMouseDown={onCloseMouseDown}
+      onPointerDown={onCloseMouseDown}
       onClick={removeTab(tab)}
       visible={tab.isExpanded}
     />
@@ -188,12 +193,13 @@ export default observer(({ tab }: { tab: Tab }) => {
       selected={tab.isSelected}
       hovered={tab.isHovered}
       onContextMenu={onContextMenu(tab)}
-      onMouseDown={onMouseDown(tab)}
+      onPointerDown={onPointerDown(tab)}
       onMouseEnter={onMouseEnter(tab)}
       onMouseLeave={onMouseLeave}
       isClosing={tab.isClosing}
       ref={tab.ref}
       style={{
+        zIndex: tab.isDragging ? 3 : tab.isSelected ? 2 : 1,
         backgroundColor: tab.isSelected
           ? shadeBlendConvert(
               store.settings.dark ? 0.4 : 0.6,
