@@ -44,6 +44,8 @@ export class AppWindow extends BrowserWindow {
 
   public interval: any;
 
+  public isBossHidden = false;
+
   private height = 700;
   private hiddenContainers = new Set<number>();
   private isSwitchingContainer = false;
@@ -105,6 +107,7 @@ export class AppWindow extends BrowserWindow {
     }
 
     const updateBounds = () => {
+      if (this.isBossHidden) return;
       this.isMoving = true;
 
       if (platform() === 'darwin') {
@@ -222,6 +225,10 @@ export class AppWindow extends BrowserWindow {
           item.windows.some((candidate) => candidate.id === active.id),
         );
         if (!container) return;
+        if (this.isBossHidden) {
+          container.hideWindows();
+          return;
+        }
         if (this.hiddenContainers.has(container.id)) {
           container.hideWindows();
           if (this.selectedContainer) {
@@ -239,14 +246,14 @@ export class AppWindow extends BrowserWindow {
     });
 
     this.listen(iohook, 'mousedown', ({ x, y, button }: any) => {
-      if (button !== 1 || this.isMinimized()) return;
+      if (button !== 1 || this.isMinimized() || this.isBossHidden) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
       this.mouseDown = true;
       const sequence = ++this.dragSequence;
 
       setTimeout(() => {
-        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed()) return;
+        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed() || this.isBossHidden) return;
         try {
           if (
             x >= this.getBounds().x &&
@@ -427,6 +434,7 @@ export class AppWindow extends BrowserWindow {
 
   public mouseDragWindow(e: any) {
     if (
+      !this.isBossHidden &&
       !this.isMinimized() &&
       this.draggedWindow &&
       !this.isFocused()
@@ -654,6 +662,27 @@ export class AppWindow extends BrowserWindow {
     return bounds;
   }
 
+  public setBossHidden(hidden: boolean) {
+    if (this.isDestroyed() || this.isBossHidden === hidden) return;
+    this.isBossHidden = hidden;
+    if (hidden) {
+      this.resetDragState();
+      this.menu.hide();
+      for (const container of this.containers) {
+        try { container.hideWindows(); } catch (error) { console.error(error); }
+      }
+      this.hide();
+    } else {
+      if (this.isMinimized()) this.restore();
+      this.show();
+      // Preserve individually hidden tabs; only restore the selected app.
+      const selected = this.selectedContainer;
+      if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
+        try { selected.showWindows(); } catch (error) { console.error(error); }
+      } else this.focus();
+    }
+  }
+
   private publishHiddenState() {
     this.webContents.send('hidden-tabs-state', {
       ids: Array.from(this.hiddenContainers),
@@ -694,7 +723,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   public selectContainer(container: Container) {
-    if (!container || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer) return;
+    if (!container || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer || this.isBossHidden) return;
     if (container === this.selectedContainer) return;
 
     const previous = this.selectedContainer;
