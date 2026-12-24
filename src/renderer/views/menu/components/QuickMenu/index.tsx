@@ -43,6 +43,10 @@ export const QuickMenu = observer(({ onChangeTitleClick }: { onChangeTitleClick:
             <MenuItemTitle>Dark theme</MenuItemTitle>
             <Switch value={store.settings.dark} />
           </MenuItem>
+          <MenuItem onClick={() => ipcRenderer.send(`show-hidden-tabs-${store.id}`)}>
+            <Icon icon={icons.more} />
+            <MenuItemTitle>隐藏的标签</MenuItemTitle>
+          </MenuItem>
           <MenuItem onClick={onAttachClick}>
             <Icon icon={icons.dropWindow}></Icon>
             <MenuItemTitle>允许拖入窗口</MenuItemTitle>

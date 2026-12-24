@@ -6,6 +6,7 @@ import {
   ipcMain,
   dialog,
   nativeImage,
+  Menu,
 } from 'electron';
 import { resolve, join } from 'path';
 import { platform } from 'os';
@@ -44,6 +45,8 @@ export class AppWindow extends BrowserWindow {
   public interval: any;
 
   private height = 700;
+  private hiddenContainers = new Set<number>();
+  private isSwitchingContainer = false;
   private captureDisposers: Array<() => void> = [];
   private registeredShortcuts = new Set<string>();
 
@@ -140,7 +143,27 @@ export class AppWindow extends BrowserWindow {
     this.interval = setInterval(() => this.intervalCallback(), 100);
 
     this.listen(ipcMain, 'select-window', (e: any, id: number) => {
-      this.selectContainer(this.containers.find((x) => x.id === id));
+      try {
+        this.selectContainer(this.containers.find((x) => x.id === id));
+      } catch (error) {
+        console.error('Cannot select hosted window:', error);
+      }
+    });
+
+    this.listen(ipcMain, 'hide-tab', (e: any, id: number, nextId?: number) => {
+      try { this.hideContainer(id, nextId); } catch (error) { console.error(error); }
+    });
+
+    this.listen(ipcMain, `show-hidden-tabs-${this.id}`, () => {
+      const hidden = this.containers.filter((item) => this.hiddenContainers.has(item.id));
+      const items: any[] = hidden.map((item) => ({
+        label: item.windows[0] ? item.windows[0].lastTitle || '未命名窗口' : '未命名窗口',
+        click: () => { try { this.restoreHiddenContainer(item.id); } catch (error) { console.error(error); } },
+      }));
+      if (hidden.length) {
+        items.push({ type: 'separator' }, { label: '全部恢复', click: () => this.restoreAllHidden() });
+      } else items.push({ label: '没有隐藏的标签', enabled: false });
+      Menu.buildFromTemplate(items).popup({ window: this.menu });
     });
 
     this.listen(ipcMain, 'new-tab', () => {
@@ -188,13 +211,30 @@ export class AppWindow extends BrowserWindow {
     });
 
     this.listen(windowManager, 'window-activated', (window: Window) => {
-      this.controlShortcuts(window.id);
-
-      for (const container of this.containers) {
-        if (container.windows.find((x) => x.id === window.id)) {
-          this.webContents.send('select-tab', container.id);
-          break;
+      // hide/show may emit activation notifications synchronously, or enqueue
+      // old notifications. Neither should override an in-progress selection.
+      if (this.isSwitchingContainer || this.isDestroyed()) return;
+      try {
+        const active = windowManager.getActiveWindow();
+        if (!active || active.id !== window.id) return;
+        this.controlShortcuts(active.id);
+        const container = this.containers.find((item) =>
+          item.windows.some((candidate) => candidate.id === active.id),
+        );
+        if (!container) return;
+        if (this.hiddenContainers.has(container.id)) {
+          container.hideWindows();
+          if (this.selectedContainer) {
+            for (const hosted of this.selectedContainer.windows) hosted.bringToTop();
+          } else this.focus();
+          return;
         }
+        if (container === this.selectedContainer) return;
+        this.selectContainer(container);
+        // Synchronize highlight only; renderer must not send activation back.
+        this.webContents.send('select-tab', container.id);
+      } catch (error) {
+        console.error('Cannot synchronize active window:', error);
       }
     });
 
@@ -614,28 +654,76 @@ export class AppWindow extends BrowserWindow {
     return bounds;
   }
 
+  private publishHiddenState() {
+    this.webContents.send('hidden-tabs-state', {
+      ids: Array.from(this.hiddenContainers),
+      selectedId: this.selectedContainer ? this.selectedContainer.id : null,
+    });
+  }
+
+  public hideContainer(id: number, nextId?: number) {
+    const container = this.containers.find((item) => item.id === id);
+    if (!container || this.hiddenContainers.has(id)) return;
+    this.hiddenContainers.add(id);
+    const wasSelected = this.selectedContainer === container;
+    this.isSwitchingContainer = true;
+    try { container.hideWindows(); }
+    catch (error) { this.hiddenContainers.delete(id); throw error; }
+    finally { this.isSwitchingContainer = false; }
+    if (wasSelected) {
+      this.selectedContainer = null;
+      const visible = this.containers.filter((item) => !this.hiddenContainers.has(item.id));
+      const next = visible.find((item) => item.id === nextId) || visible[0];
+      try { if (next) this.selectContainer(next); else this.focus(); }
+      finally { this.publishHiddenState(); }
+    } else this.publishHiddenState();
+  }
+
+  public restoreHiddenContainer(id: number) {
+    const container = this.containers.find((item) => item.id === id);
+    if (!container || !this.hiddenContainers.delete(id)) return;
+    try { this.selectContainer(container); }
+    finally { this.publishHiddenState(); }
+  }
+
+  public restoreAllHidden() {
+    const first = this.containers.find((item) => this.hiddenContainers.has(item.id));
+    this.hiddenContainers.clear();
+    try { if (!this.selectedContainer && first) this.selectContainer(first); }
+    finally { this.publishHiddenState(); }
+  }
+
   public selectContainer(container: Container) {
-    if (!container || !this.containers.includes(container)) return;
+    if (!container || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer) return;
+    if (container === this.selectedContainer) return;
 
-    if (this.selectedContainer) {
-      if (container.id === this.selectedContainer.id) {
-        return;
-      }
-
-      this.selectedContainer.hideWindows();
-    }
-
-    container.showWindows();
+    const previous = this.selectedContainer;
+    this.isSwitchingContainer = true;
     this.selectedContainer = container;
+    try {
+      if (previous) previous.hideWindows();
+      container.showWindows();
+    } catch (error) {
+      this.selectedContainer = previous;
+      // A failed switch must not leave both the old and new app hidden.
+      try { container.hideWindows(); } catch (restoreError) { console.error(restoreError); }
+      try { if (previous) previous.showWindows(); } catch (restoreError) { console.error(restoreError); }
+      if (previous) this.webContents.send('select-tab', previous.id);
+      throw error;
+    } finally {
+      this.isSwitchingContainer = false;
+    }
   }
 
   public removeContainer(container: Container) {
+    const wasHidden = this.hiddenContainers.delete(container.id);
     if (this.selectedContainer === container) {
       this.selectedContainer = null;
     }
 
     this.webContents.send('remove-tab', container.id);
     this.containers = this.containers.filter((x) => x.id !== container.id);
+    if (wasHidden) this.publishHiddenState();
 
     if (platform() === 'darwin' && this.containers.length === 0) {
       this.setBounds({ height: this.height } as any);

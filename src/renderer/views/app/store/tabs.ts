@@ -101,8 +101,15 @@ export class TabsStore {
     ipcRenderer.on('select-tab', (e: any, id: number) => {
       const tab = this.getTabById(id);
       if (tab) {
-        tab.select();
+        tab.select(false);
       }
+    });
+
+    ipcRenderer.on('hidden-tabs-state', (e: any, state: { ids: number[]; selectedId: number }) => {
+      this.cancelDrag();
+      for (const tab of this.tabs) tab.isHidden = state.ids.includes(tab.id);
+      this.selectedTabId = state.selectedId;
+      this.updateTabsBounds(false);
     });
 
     ipcRenderer.on('next-tab', () => {
@@ -128,7 +135,7 @@ export class TabsStore {
       .slice()
       .sort((a, b) => a.position - b.position);
 
-    const tab = tabs.find((item) => !item.isClosing);
+    const tab = tabs.find((item) => !item.isClosing && !item.isHidden);
 
     return tab;
   }
@@ -138,7 +145,7 @@ export class TabsStore {
       .slice()
       .sort((a, b) => a.position - b.position);
 
-    const tab = tabs.filter((item) => !item.isClosing).pop();
+    const tab = tabs.filter((item) => !item.isClosing && !item.isHidden).pop();
 
     return tab;
   }
@@ -197,9 +204,10 @@ export class TabsStore {
   }
 
   public setTabsWidths(animation: boolean) {
-    const tabs = this.tabs.filter((x) => !x.isClosing);
+    const tabs = this.tabs.filter((x) => !x.isClosing && !x.isHidden);
 
     const containerWidth = this.containerWidth;
+    this.scrollable = false;
 
     for (const tab of tabs) {
       const width = tab.getWidth(containerWidth, tabs);
@@ -211,7 +219,7 @@ export class TabsStore {
 
   public setTabsLefts(animation: boolean) {
     const tabs = this.tabs
-      .filter((x) => !x.isClosing)
+      .filter((x) => !x.isClosing && !x.isHidden)
       .slice()
       .sort((a, b) => a.position - b.position);
 
@@ -240,7 +248,7 @@ export class TabsStore {
   public getTabsToReplace(callingTab: Tab, direction: string) {
     let tabs = this.tabs
       .slice()
-      .filter((tab) => !tab.isClosing)
+      .filter((tab) => !tab.isClosing && !tab.isHidden)
       .sort((a, b) => a.tempPosition - b.tempPosition);
 
     const index = tabs.indexOf(callingTab);
@@ -283,7 +291,7 @@ export class TabsStore {
     }
     tab.isDragging = false;
     this.setTabsLefts(true);
-    if (select && !tab.isClosing) tab.select();
+    if (select && !tab.isClosing && !tab.isHidden) tab.select();
   }
 
   public onMouseMove = (e: any) => {
@@ -343,6 +351,15 @@ export class TabsStore {
       props[property] = value;
       TweenLite.to(obj, animation ? TAB_ANIMATION_DURATION : 0, props);
     }
+  }
+
+  public hideTab(tab: Tab) {
+    if (tab.isHidden || tab.isClosing) return;
+    const visible = this.tabs.filter((item) => !item.isHidden && !item.isClosing)
+      .slice().sort((a, b) => a.position - b.position);
+    const index = visible.indexOf(tab);
+    const next = visible[index + 1] || visible[index - 1];
+    ipcRenderer.send('hide-tab', tab.id, next ? next.id : null);
   }
 
   public selectNextTab() {

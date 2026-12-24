@@ -24,8 +24,8 @@ export const App = hot(
           <GlobalStyle />
           <Handle />
           <Toolbar />
-          <Info visible={store.tabsStore.tabs.length === 0}>
-            <Icon /> Drop windows here
+          <Info visible={store.tabsStore.tabs.filter(tab => !tab.isHidden && !tab.isClosing).length === 0}>
+            <Icon /> {store.tabsStore.tabs.some(tab => tab.isHidden) ? '所有标签已隐藏，请通过 ⋯ 菜单恢复' : 'Drop windows here'}
           </Info>
         </React.Fragment>
       </ThemeProvider>

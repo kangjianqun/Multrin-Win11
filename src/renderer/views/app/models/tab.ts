@@ -39,6 +39,9 @@ export class Tab {
 
   public left = 0;
   public tempPosition = this.position;
+  @observable
+  public isHidden = false;
+
   public isClosing = false;
   public ref = React.createRef<HTMLDivElement>();
   public inputRef = React.createRef<HTMLInputElement>();
@@ -107,7 +110,7 @@ export class Tab {
 
   public get nextTab() {
     const tabs = store.tabsStore.tabs
-      .filter((tab) => !tab.isClosing)
+      .filter((tab) => !tab.isClosing && !tab.isHidden)
       .slice()
       .sort((a, b) => a.position - b.position);
 
@@ -118,7 +121,7 @@ export class Tab {
 
   public get previousTab() {
     const tabs = store.tabsStore.tabs
-      .filter((tab) => !tab.isClosing)
+      .filter((tab) => !tab.isClosing && !tab.isHidden)
       .slice()
       .sort((a, b) => a.position - b.position);
 
@@ -127,11 +130,11 @@ export class Tab {
     return previousTab;
   }
 
-  public select() {
-    if (!this.isClosing) {
+  public select(notifyHost = true) {
+    if (!this.isClosing && !this.isHidden) {
       store.tabsStore.selectedTabId = this.id;
 
-      ipcRenderer.send('select-window', this.id);
+      if (notifyHost) ipcRenderer.send('select-window', this.id);
     }
   }
 
@@ -157,7 +160,7 @@ export class Tab {
   }
 
   public getLeft(reordering = false, calcNewLeft = false) {
-    const tabs = store.tabsStore.tabs.slice();
+    const tabs = store.tabsStore.tabs.filter((tab) => !tab.isHidden).slice();
 
     if (reordering) {
       tabs.sort((a, b) => a.tempPosition - b.tempPosition);
@@ -193,7 +196,7 @@ export class Tab {
   public close(notifyHost = true) {
     if (this.isClosing) return;
     const tabs = store.tabsStore.tabs
-      .filter((tab) => !tab.isClosing)
+      .filter((tab) => !tab.isClosing && !tab.isHidden)
       .slice()
       .sort((a, b) => a.position - b.position);
 

@@ -7,7 +7,7 @@ import Tab from '../Tab';
 export const Tabs = observer(() => {
   return (
     <React.Fragment>
-      {store.tabsStore.tabs.map(item => (
+      {store.tabsStore.tabs.filter(item => !item.isHidden).map(item => (
         <Tab key={item.id} tab={item} />
       ))}
     </React.Fragment>

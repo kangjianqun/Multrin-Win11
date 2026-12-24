@@ -21,9 +21,11 @@ const removeTab = (tab: Tab) => () => {
 };
 
 const onContextMenu = (tab: Tab) => () => {
-  const { tabs } = store.tabsStore;
+  const tabs = store.tabsStore.tabs.filter((item) => !item.isHidden && !item.isClosing)
+    .slice().sort((a, b) => a.position - b.position);
 
   const menu = remote.Menu.buildFromTemplate([
+    { label: '隐藏标签', click: () => store.tabsStore.hideTab(tab) },
     {
       label: 'Edit title',
       click: () => {

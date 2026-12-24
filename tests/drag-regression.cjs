@@ -62,11 +62,11 @@ function fixture(realContainer = false) {
       const index = timers.indexOf(fn); if (index >= 0) timers.splice(index, 1);
     }, setInterval: () => 1, clearInterval() {} });
   const app = Object.create(exports.AppWindow.prototype);
-  Object.assign(app, { id: 1, containers: [], captureDisposers: [], registeredShortcuts: new Set(), attachingEnabled: false, dragSequence: 0,
+  Object.assign(app, { id: 1, containers: [], captureDisposers: [], hiddenContainers: new Set(), registeredShortcuts: new Set(), attachingEnabled: false, dragSequence: 0,
     webContents: { send: (...args) => sent.push(args) },
     menu: { webContents: { send: (...args) => sent.push(['menu', ...args]) } },
     on: hostEvents.on.bind(hostEvents), isMinimized: () => false, isDestroyed: () => false, isFocused: () => false,
-    getHandle: () => 1, getNativeWindowHandle: () => Buffer.from([1,0,0,0]),
+    focus() {}, getHandle: () => 1, getNativeWindowHandle: () => Buffer.from([1,0,0,0]),
     getBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
     getContentBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
   });
@@ -174,7 +174,7 @@ test('closing by tab ID releases only its native window, even when IDs collide',
 test('host shutdown releases all windows despite one failing and removes hooks and shortcuts', () => {
   const f = fixture(); let released = 0;
   f.app.containers = [{ windows: [{ id: 10, detach() { throw Error('gone'); } }, { id: 20, detach(immediate) { assert(immediate); released++; } }] }];
-  f.wm.emit('window-activated', { id: 20 });
+  f.setActive(20); f.wm.emit('window-activated', { id: 20 });
   assert.equal(f.shortcuts.size, 2);
   f.hostEvents.emit('close');
   assert.equal(released, 1);
@@ -189,6 +189,73 @@ test('a destroyed app window is removed before reading its title', () => {
   win.isWindow = () => false; win.getTitle = () => { throw Error('must not query dead window'); };
   f.app.intervalCallback();
   assert.equal(f.app.containers.length, 0);
+});
+test('stale activation cannot move highlight back to the previous tab', () => {
+  const f = fixture();
+  const old = { id: 1, windows: [{ id: 10 }] }, current = { id: 2, windows: [{ id: 20 }] };
+  f.app.containers = [old, current]; f.app.selectedContainer = current;
+  f.setActive(20); f.wm.emit('window-activated', { id: 10 });
+  f.wm.emit('window-activated', { id: 20 });
+  assert.equal(f.sent.filter(item => item[0] === 'select-tab').length, 0);
+  assert.equal(f.app.selectedContainer, current);
+});
+test('activation during hide/show cannot recurse into another switch', () => {
+  const f = fixture(); let shows = 0;
+  const a = { id: 1, windows: [{ id: 10 }], hideWindows() { f.wm.emit('window-activated', { id: 10 }); }, showWindows() {} };
+  const b = { id: 2, windows: [{ id: 20 }], hideWindows() {}, showWindows() {
+    shows++; assert.equal(f.app.selectedContainer, b);
+    f.setActive(20); f.wm.emit('window-activated', { id: 20 });
+  } };
+  f.app.containers = [a, b]; f.app.selectedContainer = a;
+  f.app.selectContainer(b);
+  assert.equal(shows, 1); assert.equal(f.app.selectedContainer, b);
+  assert.equal(f.sent.filter(item => item[0] === 'select-tab').length, 0);
+  assert.equal(f.app.isSwitchingContainer, false);
+});
+test('failed switch restores the previous app and clears the switching guard', () => {
+  const f = fixture(); let restored = 0;
+  const a = { id: 1, windows: [], hideWindows() {}, showWindows() { restored++; } };
+  const b = { id: 2, windows: [], hideWindows() {}, showWindows() { throw Error('closed app'); } };
+  f.app.containers = [a, b]; f.app.selectedContainer = a;
+  assert.throws(() => f.app.selectContainer(b));
+  assert.equal(f.app.selectedContainer, a); assert.equal(restored, 1);
+  assert(f.sent.some(item => item[0] === 'select-tab' && item[1] === a.id));
+  assert.doesNotThrow(() => f.ipc.emit('select-window', {}, b.id));
+  assert.equal(f.app.isSwitchingContainer, false);
+});
+test('hiding the current tab selects its visible neighbor; all-hidden has no selected app', () => {
+  const f = fixture();
+  const items = [1, 2, 3].map(id => ({ id, windows: [{ id: id * 10 }], hideWindows() {}, showWindows() {} }));
+  f.app.containers = items; f.app.selectedContainer = items[0];
+  f.app.hideContainer(1, 2);
+  assert.equal(f.app.selectedContainer, items[1]);
+  f.app.selectContainer(items[0]);
+  assert.equal(f.app.selectedContainer, items[1], 'hidden tab cannot be selected via IPC');
+  f.app.hideContainer(2, 3); f.app.hideContainer(3);
+  assert.equal(f.app.selectedContainer, null); assert.equal(f.app.hiddenContainers.size, 3);
+  assert.equal(f.sent.filter(x => x[0] === 'hidden-tabs-state').pop()[1].selectedId, null);
+  f.app.restoreHiddenContainer(2);
+  assert.equal(f.app.selectedContainer, items[1]); assert.equal(f.app.hiddenContainers.size, 2);
+  f.app.restoreAllHidden();
+  assert.equal(f.app.hiddenContainers.size, 0); assert.equal(f.app.selectedContainer, items[1]);
+});
+test('hidden app activation never restores its tab or changes the visible selection', () => {
+  const f = fixture(); let hiddenAgain = 0, focused = 0;
+  const hidden = { id: 1, windows: [{ id: 10 }], hideWindows() { hiddenAgain++; } };
+  const visible = { id: 2, windows: [{ id: 20, bringToTop() { focused++; } }] };
+  f.app.containers = [hidden, visible]; f.app.selectedContainer = visible;
+  f.app.hiddenContainers.add(1); f.setActive(10);
+  f.wm.emit('window-activated', { id: 10 });
+  assert.equal(hiddenAgain, 1); assert.equal(focused, 1);
+  assert.equal(f.app.selectedContainer, visible); assert(f.app.hiddenContainers.has(1));
+  assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
+});
+test('closing a hidden app removes it from the restoration list', () => {
+  const f = fixture(); const tab = { id: 1, windows: [] };
+  f.app.containers = [tab]; f.app.hiddenContainers.add(1);
+  f.app.removeContainer(tab);
+  assert.equal(f.app.hiddenContainers.size, 0);
+  assert.equal(f.sent.filter(x => x[0] === 'hidden-tabs-state').pop()[1].ids.length, 0);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }
