@@ -20,6 +20,21 @@ exports.addon = {
 };`);
 const executor = new exported.WindowExecutor(path.resolve(__dirname, '../scripts/window-recovery.cjs'), adapter);
 (async () => {
+  const { execute } = require('../scripts/window-recovery.cjs');
+  let rectangle = { x: 0, y: 0, width: 10, height: 10 }, shown = false;
+  const wanted = { x: 50, y: 60, width: 100, height: 110 };
+  const delayed = {
+    isWindow: () => true, initWindow: () => ({ processId: 100 }),
+    getProcessStamp: () => 'stamp', getWindowBounds: () => rectangle,
+    positionHostedWindow(id, bounds) { setTimeout(() => { rectangle = bounds; }, 120); return true; },
+    showHostedWindowAsync(id, visible) { shown = visible; return true; }, isWindowVisible: () => shown,
+  };
+  await execute({ type: 'visibility', entry: { id: 4, processId: 100 }, visible: true, bounds: wanted }, delayed);
+  assert.deepEqual(rectangle, wanted);
+  console.log('PASS asynchronous bounds are confirmed together with visibility before completion');
+  const invalid = new exported.WindowExecutor(path.resolve(__dirname, '../scripts/window-recovery.cjs'), 7);
+  await assert.rejects(invalid.run({ type: 'visibility', entry: { id: 4 } }), /路径无效/);
+  console.log('PASS bundled module IDs are rejected as helper filenames');
   const entry = { id: 4, processId: 100, stamp: 'stamp', host: 99 };
   const family = await executor.run({ type: 'collect', entry });
   assert.equal(family.length, 1); assert.equal(family[0].id, 8);

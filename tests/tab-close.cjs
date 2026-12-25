@@ -51,7 +51,8 @@ console.log('PASS repeated close is idempotent and icon object URLs are released
 const { EventEmitter } = require('events');
 const hooks = new EventEmitter(), nativeExports = {};
 const nativeInstances = new Map(), visibilityTimers = [], visibilityRequests = [], trackedWindows = [], forgottenWindows = [];
-let clock = 0, visibilityResponds = true;
+let clock = 0, visibilityResponds = true, collectGate = null, collectionRows = [];
+const workerTrace = [];
 const tickVisibility = () => { clock += 30; visibilityTimers.splice(0).forEach(fn => fn()); };
 class NativeWindow {
   constructor(id) { this.id = id; this.processId = 100 + id; nativeInstances.set(id, this); this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
@@ -86,12 +87,13 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
   if (name === 'node-window-manager') return { Window: NativeWindow, addon: shellAddon };
   if (name === '.') return { iohook: hooks, windowExecutor: { async run(command) {
     const target = nativeInstances.get(command.entry.id);
-    if (command.type === 'collect') return [];
-    if (command.type === 'release') { target.owner = null; target.nativeVisible = true; shellStyle = command.entry.shellStyle; return; }
+    workerTrace.push(command);
+    if (command.type === 'collect') { if (collectGate) await collectGate; return collectionRows; }
+    if (command.type === 'release') { target.owner = null; target.nativeVisible = true; shellStyle = command.entry.shellStyle; return true; }
     if (command.type === 'activate') return true;
     visibilityRequests.push([command.entry.id, command.visible]);
     if (!visibilityResponds) throw Error('Window visibility timed out');
-    target.nativeVisible = command.visible;
+    target.nativeVisible = command.visible; return { visible: command.visible };
   } }, windowRecovery: { track(value) { trackedWindows.push(value); }, forget(id) { forgottenWindows.push(id); } } };
   if (name === 'os') return { release: () => '10' };
   throw Error(name);
@@ -149,7 +151,7 @@ originallyTool.attachToHost(); await originallyTool.releaseForExit();
 assert.equal(shellStyle, 0x80, 'original tool windows must remain tool windows after detach');
 console.log('PASS detach preserves originally hidden taskbar styles');
 
-(async () => {
+await (async () => {
   shellStyle = 0x40000;
   const bossWindow = new nativeExports.ProcessWindow(4, { getHandle: () => 123, isMinimized: () => false, getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) });
   bossWindow.attachToHost();
@@ -171,5 +173,34 @@ console.log('PASS detach preserves originally hidden taskbar styles');
   await assert.rejects(unresponsive, /timed out/);
   console.log('PASS unresponsive external window has a bounded visibility timeout');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+visibilityResponds = true;
+const parent = { getHandle: () => 123, isMinimized: () => false,
+  getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) };
+const racing = new nativeExports.ProcessWindow(5, parent);
+racing.attachToHost();
+let finishCollection;
+collectGate = new Promise(resolve => { finishCollection = resolve; });
+const hiding = racing.setBossVisibility(false, true);
+await new Promise(setImmediate);
+const releasing = racing.releaseForExit();
+const staleHide = racing.setBossVisibility(false, true);
+finishCollection();
+await Promise.all([hiding, releasing, staleHide]);
+assert.deepEqual(workerTrace.filter(command => command.entry.id === 5).map(command => command.type), ['collect', 'release']);
+assert.equal(racing.nativeVisible, true);
+collectGate = null;
+console.log('PASS complete per-window transactions prevent a late hide after release');
+const refreshing = new nativeExports.ProcessWindow(6, parent);
+refreshing.attachToHost();
+await refreshing.setBossVisibility(false, true);
+await refreshing.setBossVisibility(true);
+collectionRows = [{ id: 80, processId: 180, stamp: 'dialog', restoreVisible: true, auxiliary: true }];
+await refreshing.setBossVisibility(false, true);
+const request = workerTrace.filter(command => command.type === 'visibility' && command.entry.id === 6).pop();
+assert.equal(request.family.length, 1); assert.equal(request.family[0].id, 80);
+await refreshing.setBossVisibility(true);
+await refreshing.releaseForExit();
+console.log('PASS repeated group hiding refreshes dialogs created since the previous cycle');
 
 })().catch(error => { console.error(error); process.exitCode = 1; });

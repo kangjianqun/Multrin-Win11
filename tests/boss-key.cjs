@@ -19,12 +19,25 @@ const modules = {
   './windows/app': { AppWindow }, './settings': { Settings: class { constructor() { this.isLoaded = true; this.object = { bossKey: 'Control+L' }; } setBossKey(key) { this.object.bossKey = key; } } },
   'electron-updater': { autoUpdater: new EventEmitter() }, iohook: hooks,
   './window-recovery': { WindowRecovery: class { log() {} recoverSaved() {} } },
-  './window-executor': { WindowExecutor: class { close() {} } },
+  './window-executor': { WindowExecutor: class {
+    constructor(script, modulePath) {
+      assert.equal(typeof modulePath, 'string');
+      assert.equal(modulePath, path.resolve('/tmp/node_modules/node-window-manager/dist/index.js'));
+    }
+    close() {}
+  } },
+  './verify-installed-app': { verifyInstalledApp() { throw Error('unexpected verification mode'); } },
+  fs: require('fs'),
   'node-window-manager': { addon: { getProcessStamp: () => 'test' }, windowManager: { getActiveWindow: () => ({ id: 1 }) } },
 };
 const bossExports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/boss-key.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 } }).outputText, { exports: bossExports });
 modules['./boss-key'] = bossExports;
+const recordingExports = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/boss-key-recording.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
+}).outputText, { exports: recordingExports });
+modules['./boss-key-recording'] = recordingExports;
 const controlExports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/visibility-controller.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 } }).outputText, { exports: controlExports });
 modules['./visibility-controller'] = controlExports;

@@ -8,7 +8,7 @@
 1. 打开本仓库的 **Actions** 页面，选择 **Build Windows installer**。
 2. 打开最近一次成功（绿色）的构建。
 3. 在页面底部 **Artifacts** 下载 **Multrin-Win11-x64**，需要登录 GitHub。
-4. 解压后运行 Setup EXE 安装；也可以解压其中的软件 ZIP 使用便携版。
+4. 解压构建产物后运行 Multrin.exe 安装。后续仅提供安装版。
 
 仅通过 **Run workflow** 手动触发构建，推送代码不会自动生成新版本。产物保留 14 天；不自动创建 Release，不需要个人 Token。
 若构建失败，不会生成可用安装包，需要先根据 Actions 日志修复。此版本没有代码签名。

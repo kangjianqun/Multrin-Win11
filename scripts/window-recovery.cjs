@@ -71,16 +71,14 @@ async function execute(command, addon) {
     if (!addon.showHostedWindowAsync(item.id, command.visible)) throw Error('Cannot request window visibility');
   }
   const deadline = Date.now() + 1500;
-  while (family.some(item => valid(item, addon) && addon.isWindowVisible(item.id) !== command.visible)) {
-    if (Date.now() >= deadline) throw Error('Window visibility timed out');
+  const layoutReady = () => !command.visible || !command.bounds ||
+    ['x', 'y', 'width', 'height'].every(key => Math.abs(addon.getWindowBounds(entry.id)[key] - command.bounds[key]) <= 2);
+  while (family.some(item => valid(item, addon) && addon.isWindowVisible(item.id) !== command.visible) ||
+      (valid(entry, addon) && !layoutReady())) {
+    if (Date.now() >= deadline) throw Error('Window visibility or layout timed out');
     await new Promise(resolve => setTimeout(resolve, 30));
   }
-  if (command.visible && command.bounds) {
-    const actual = addon.getWindowBounds(entry.id);
-    if (['x', 'y', 'width', 'height'].some(key => Math.abs(actual[key] - command.bounds[key]) > 2)) {
-      throw Error('Window layout did not reach requested bounds');
-    }
-  }
+  if (!valid(entry, addon)) return { gone: true };
   return { visible: command.visible };
 }
 

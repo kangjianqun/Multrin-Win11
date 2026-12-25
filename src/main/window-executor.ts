@@ -1,4 +1,6 @@
 import { spawn, ChildProcess } from 'child_process';
+import { isAbsolute } from 'path';
+import { existsSync } from 'fs';
 
 // Two persistent independent input queues. A blocked native call never blocks
 // Electron's UI thread; commands for the same HWND retain their order.
@@ -9,16 +11,30 @@ export class WindowExecutor {
   private sequence = 0;
 
   constructor(private script: string, private modulePath: string,
-    private allowForeground: (pid: number) => void = () => {}) {}
+    private allowForeground: (pid: number) => void = () => {},
+    private log: (message: string) => void = () => {}) {}
 
   public run(command: any): Promise<any> {
+    for (const file of [this.script, this.modulePath]) {
+      if (typeof file !== 'string' || !isAbsolute(file) || !existsSync(file)) {
+        this.log(`invalid helper path: ${String(file)}`);
+        return Promise.reject(new Error('窗口辅助程序路径无效，请重新安装修复版本'));
+      }
+    }
     const lane = this.lanes[Math.floor(Math.abs(command.entry.id) / 4) % this.lanes.length];
     const work = lane.tail.catch(() => {}).then(() => new Promise((resolve, reject) => {
       if (!lane.child || lane.child.exitCode !== null) {
         lane.child = spawn(process.execPath, [this.script, '--serve', this.modulePath], {
           env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-          stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+          stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true,
         });
+        let stderr = '';
+        const started = lane.child;
+        started.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-8192); });
+        started.on('exit', (code, signal) => {
+          if (code || signal) this.log(`executor exit ${code}/${signal}; ${stderr}`);
+        });
+        this.log(`executor started pid=${started.pid}; module=${this.modulePath}`);
         lane.child.on('error', () => {});
         lane.child.unref();
         if ((lane.child as any).channel) (lane.child as any).channel.unref();
@@ -29,7 +45,10 @@ export class WindowExecutor {
         clearTimeout(timer); child.removeListener('message', receive);
         child.removeListener('exit', exited); child.removeListener('error', failed);
       };
-      const failed = (error: Error) => { clean(); reject(error); };
+      const failed = (error: Error) => {
+        clean(); this.log(`executor ${command.type} hwnd=${command.entry.id}: ${error.message}`);
+        reject(error);
+      };
       const exited = () => failed(new Error('Window executor exited'));
       const receive = (reply: any) => {
         if (reply.id !== id) return;

@@ -27,7 +27,7 @@ export class VisibilityController {
       do {
         const hidden = this.desiredHidden;
         const epoch = this.inputEpoch;
-        const hosts = this.hosts().filter(host => !host.isDestroyed());
+        const hosts = this.hosts().filter(host => !host.isDestroyed() && !host.isClosing);
         if (hidden) {
           const foreground = this.foreground();
           this.activeHost = hosts.find(host => host.ownsWindow(foreground)) || this.activeHost || hosts[0];
@@ -37,7 +37,7 @@ export class VisibilityController {
         for (const host of hosts) await host.setBossHidden(hidden);
         if (!hidden && !this.desiredHidden && epoch === this.inputEpoch) {
           const target = hosts.includes(this.activeHost) ? this.activeHost : hosts[0];
-          if (target && !target.isDestroyed()) await target.activateRestoredWindow();
+          if (target && !target.isDestroyed() && !target.isClosing) await target.activateRestoredWindow();
         }
         this.phase = hidden ? 'hidden' : 'visible'; this.changed();
         if (hidden === this.desiredHidden) break;
@@ -46,7 +46,7 @@ export class VisibilityController {
       this.phase = 'partial-error'; this.desiredHidden = false;
       // Keep every host accessible after any group's failure; never reactivate
       // each group in this compensation path.
-      for (const host of this.hosts()) if (!host.isDestroyed()) {
+      for (const host of this.hosts()) if (!host.isDestroyed() && !host.isClosing) {
         try { await host.setBossHidden(false); } catch (_) {}
       }
       throw error;

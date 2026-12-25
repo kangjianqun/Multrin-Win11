@@ -38,6 +38,16 @@ export class ProcessWindow extends Window {
   private bossManaged = false;
   private parked = false;
   private visibilitySequence = 0;
+  private operationTail: Promise<any> = Promise.resolve();
+  private releasing = false;
+  private released = false;
+  private lastVisibility: boolean;
+
+  private enqueue(operation: () => Promise<void>) {
+    const result = this.operationTail.catch(() => {}).then(operation);
+    this.operationTail = result;
+    return result;
+  }
 
   public constructor(handle: any, appWindow: AppWindow) {
     super(handle);
@@ -102,11 +112,11 @@ export class ProcessWindow extends Window {
   }
 
   public show() {
-    if (!this.isWindow()) return;
+    if (!this.isWindow() || this.releasing || this.released) return;
     if (this.bossManaged) {
       const sequence = ++this.visibilitySequence;
       this.setBossVisibility(true).then(() => {
-        if (sequence === this.visibilitySequence && !this.parentWindow.isBossHidden &&
+        if (sequence === this.visibilitySequence && !this.releasing && !this.released && !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
             this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this)) {
           return this.activateForRestore();
         }
@@ -123,7 +133,7 @@ export class ProcessWindow extends Window {
   }
 
   public parkForSwitch() {
-    if (!this.isWindow()) return;
+    if (!this.isWindow() || this.releasing || this.released) return;
     ++this.visibilitySequence;
     if (this.bossManaged) {
       this.setBossVisibility(false).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
@@ -137,22 +147,38 @@ export class ProcessWindow extends Window {
   }
 
   public hide() {
-    if (!this.isWindow()) return;
+    if (!this.isWindow() || this.releasing || this.released) return;
+    ++this.visibilitySequence;
+    if (this.hosted && this.entry) {
+      this.setBossVisibility(false, true).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
+      return;
+    }
     // Alpha=0 leaves WS_VISIBLE set: it is not a real window hide.
     // Preserve ownership so restoring the host cannot detach this app.
     super.hide();
   }
 
-  public async setBossVisibility(visible: boolean): Promise<void> {
+  public setBossVisibility(visible: boolean, refreshFamily = false): Promise<void> {
+    return this.enqueue(() => this.changeVisibility(visible, refreshFamily));
+  }
+
+  private async changeVisibility(visible: boolean, refreshFamily: boolean): Promise<void> {
     if (process.platform !== 'win32') {
       if (visible) this.show(); else this.hide();
       return Promise.resolve();
     }
-    if (!this.entry || !this.isWindow()) return;
-    if (!visible && !this.bossManaged) {
-      this.family = await windowExecutor.run({ type: 'collect', entry: this.entry });
+    if (!this.entry || !this.isWindow() || this.releasing || this.released) return;
+    if (!visible && (!this.bossManaged || refreshFamily)) {
+      const collected = await windowExecutor.run({ type: 'collect', entry: this.entry });
+      if (!Array.isArray(collected)) throw new Error('窗口身份已改变，请重新添加窗口');
+      this.family = collected.map(member => {
+        const previous = this.family.find(old => old.id === member.id && old.processId === member.processId && old.stamp === member.stamp);
+        return { ...member, restoreVisible: member.restoreVisible ||
+          (!!previous && previous.restoreVisible && this.lastVisibility === false) };
+      });
       for (const member of this.family) windowRecovery.track(member);
     }
+    if (this.releasing || this.released) return;
     this.bossManaged = true;
     let bounds: any;
     if (visible && !this.parentWindow.isMinimized()) {
@@ -161,8 +187,10 @@ export class ProcessWindow extends Window {
       bounds = {};
       for (const key of ['x', 'y', 'width', 'height']) bounds[key] = Math.floor(area[key] * scale);
     }
-    await windowExecutor.run({ type: 'visibility', entry: this.entry, family: this.family,
+    const result = await windowExecutor.run({ type: 'visibility', entry: this.entry, family: this.family,
       visible, opaque: visible && this.parked, bounds });
+    if (!result || result.gone || result.visible !== visible) throw new Error('窗口显隐结果无效，请重新添加窗口');
+    this.lastVisibility = visible;
     if (visible) this.parked = false;
   }
 
@@ -172,15 +200,22 @@ export class ProcessWindow extends Window {
   }
 
   public activateForRestore() {
+    if (this.releasing || this.released) return Promise.resolve(false);
     return windowExecutor.run({ type: 'activate', entry: this.focusHandle() });
   }
 
-  public async releaseForExit() {
+  public releaseForExit() {
     ++this.visibilitySequence;
-    if (!this.entry) return;
-    await windowExecutor.run({ type: 'release', entry: this.entry, family: this.family });
-    this.hosted = false;
-    windowRecovery.forget(this.id);
+    this.releasing = true;
+    return this.enqueue(async () => {
+      try {
+        if (!this.entry || this.released) return;
+        const result = await windowExecutor.run({ type: 'release', entry: this.entry, family: this.family });
+        if (result !== true && !(result && result.gone)) throw new Error('窗口释放未确认');
+        this.hosted = false; this.released = true;
+        windowRecovery.forget(this.id);
+      } finally { this.releasing = false; }
+    });
   }
 
   public getTitle() {

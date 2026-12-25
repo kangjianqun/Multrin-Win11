@@ -404,6 +404,17 @@ test('interval refresh never repairs foreign owner or shell styles', () => {
   }] }];
   f.app.intervalCallback(); assert.equal(titles, 1);
 });
+test('helper failure during hiding and rollback still reports an error and permits a restore retry', async () => {
+  const f = fixture();
+  f.app.setHostVisibility = async () => { throw Error('helper start failed'); };
+  await assert.rejects(f.app.setBossHidden(true), /helper start failed/);
+  assert(f.sent.some(item => item[0] === 'attachment-error' && item[1].includes('helper start failed')));
+  assert.equal(f.app.visibilityFailed, true);
+  let retried = 0;
+  f.app.setHostVisibility = async visible => { assert(visible); retried++; };
+  await f.app.setBossHidden(false);
+  assert.equal(retried, 1); assert.equal(f.app.visibilityFailed, false);
+});
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }
   console.log(`${tests.length} regression tests passed (native APIs mocked).`);

@@ -5,26 +5,43 @@ import { AppWindow } from './windows/app';
 import { autoUpdater } from 'electron-updater';
 import { Settings } from './settings';
 import { BossKey } from './boss-key';
+import { BossKeyRecording } from './boss-key-recording';
 import { WindowRecovery } from './window-recovery';
 import { WindowExecutor } from './window-executor';
 import { VisibilityController } from './visibility-controller';
+import { mkdirSync, writeFileSync } from 'fs';
+import { verifyInstalledApp } from './verify-installed-app';
 
 app.name = 'Multrin';
 
 ipcMain.setMaxListeners(0);
 
-app.setPath('userData', resolve(homedir(), '.multrin'));
+const verifyMode = app.commandLine && app.commandLine.hasSwitch('verify-window-control');
+const dataPath = verifyMode ? resolve(app.getPath('temp'), `multrin-verify-${process.pid}`) : resolve(homedir(), '.multrin');
+if (verifyMode) mkdirSync(dataPath, { recursive: true });
+app.setPath('userData', dataPath);
 
 const helperScript = app.isPackaged ? resolve(process.resourcesPath, 'window-recovery.cjs') :
   resolve(app.getAppPath(), 'scripts/window-recovery.cjs');
-export const windowRecovery = new WindowRecovery(resolve(homedir(), '.multrin/recovery'),
-  helperScript, require.resolve('node-window-manager'),
+// require.resolve() in a webpack bundle is a module ID, not a Node filename.
+const helperModule = resolve(app.getAppPath(), 'node_modules/node-window-manager/dist/index.js');
+export const windowRecovery = new WindowRecovery(resolve(dataPath, 'recovery'),
+  helperScript, helperModule,
   platform() === 'win32' ? require('node-window-manager').addon.getProcessStamp(process.pid) : '');
-export const windowExecutor = new WindowExecutor(helperScript, require.resolve('node-window-manager'),
-  pid => require('node-window-manager').addon.allowHostedForeground(pid));
+export const windowExecutor = new WindowExecutor(helperScript, helperModule,
+  pid => require('node-window-manager').addon.allowHostedForeground(pid),
+  message => windowRecovery.log(message));
 export let visibilityController: VisibilityController;
 let tray: Tray;
-const report = (error: Error) => { windowRecovery.log(error.stack || error.message); console.error(error); };
+const report = (error: Error) => {
+  windowRecovery.log(error.stack || error.message); console.error(error);
+  for (const window of appWindows) if (!window.isDestroyed()) {
+    window.webContents.send('attachment-error', `隐藏／还原未完成：${error.message}`);
+  }
+  if (tray && typeof tray.displayBalloon === 'function') tray.displayBalloon({
+    title: 'Multrin 窗口操作未完成', content: '请重试。错误详情已记录到 .multrin/recovery/recovery.log。',
+  });
+};
 const requestVisibility = (hidden: boolean) => {
   if (visibilityController) visibilityController.request(hidden).catch(report);
 };
@@ -102,12 +119,20 @@ app.on('ready', () => {
   iohook.on('mousedown', noteInput); iohook.on('keydown', noteInput);
   ipcMain.on('hide-to-tray', () => requestVisibility(true));
   const bossKey = new BossKey(globalShortcut, iohook, () => visibilityController.toggle().catch(report));
+  const keyRecording = new BossKeyRecording(bossKey, message => dialog.showErrorBox('老板键恢复失败', message));
+  ipcMain.on('begin-boss-key-recording', event => {
+    const owner = appWindows.find(window => !window.isDestroyed() && window.menu.webContents === event.sender);
+    event.returnValue = owner ? keyRecording.begin(event.sender, owner.menu) : { ok: false, error: '请在老板键设置窗口录制。' };
+  });
+  ipcMain.on('end-boss-key-recording', event => { event.returnValue = keyRecording.end(event.sender); });
   const initializeBossKey = () => {
     const result = bossKey.setAccelerator(settings.object.bossKey || 'Control+L');
     if (!result.ok) dialog.showErrorBox('老板键注册失败', '请在三点菜单的老板键设置中更换快捷键。');
   };
-  if (settings.isLoaded) initializeBossKey();
-  else settings.once('load', initializeBossKey);
+  if (!verifyMode) {
+    if (settings.isLoaded) initializeBossKey();
+    else settings.once('load', initializeBossKey);
+  }
 
   ipcMain.on('set-boss-key', (event, value: string) => {
     const result = bossKey.setAccelerator(value);
@@ -115,7 +140,7 @@ app.on('ready', () => {
     event.returnValue = result;
   });
   app.once('will-quit', () => {
-    bossKey.dispose(); windowExecutor.close();
+    keyRecording.end(); bossKey.dispose(); windowExecutor.close();
     iohook.removeListener('mousedown', noteInput); iohook.removeListener('keydown', noteInput);
     if (tray) tray.destroy();
   });
@@ -134,6 +159,16 @@ app.on('ready', () => {
     // Local fork: never download/install an upstream Multrin build.
     // Enable updates only after a release feed for this fork is configured.
   });
+
+  if (verifyMode) {
+    const resultFile = app.commandLine.getSwitchValue('verify-result') || resolve(dataPath, 'verification.json');
+    verifyInstalledApp(appWindows[0], visibilityController, resultFile).then(() => {
+      windowExecutor.close(); app.exit(0);
+    }).catch(error => {
+      windowRecovery.log(error.stack); writeFileSync(resultFile, JSON.stringify({ ok: false, error: error.stack }));
+      windowExecutor.close(); app.exit(1);
+    });
+  }
 });
 
 app.on('window-all-closed', () => {

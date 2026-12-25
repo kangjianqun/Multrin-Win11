@@ -7,6 +7,7 @@ import { StyledApp, TitleEditor, TitleInput, TitleActions, ActionButton } from '
 import { ipcRenderer } from 'electron';
 import store from '../../store';
 import { QuickMenu } from '../QuickMenu';
+import { recordShortcut } from '~/shared/utils/record-shortcut';
 
 const GlobalStyle = createGlobalStyle`${Style}`;
 
@@ -20,6 +21,17 @@ export const App = observer(() => {
     window.addEventListener('blur', cancel);
     return () => window.removeEventListener('blur', cancel);
   }, []);
+
+  React.useEffect(() => {
+    if (editing !== 'boss') return;
+    return () => { ipcRenderer.sendSync('end-boss-key-recording'); };
+  }, [editing]);
+
+  const beginBossEdit = () => {
+    const result = ipcRenderer.sendSync('begin-boss-key-recording');
+    if (!result || !result.ok) { window.alert(result ? result.error : '无法开始录制，请重试。'); return; }
+    setDraft(''); setError(''); setEditing('boss');
+  };
 
   const beginEdit = () => {
     setDraft(ipcRenderer.sendSync(`get-title-${store.id}`) || 'Multrin');
@@ -51,8 +63,19 @@ export const App = observer(() => {
             }
           }}>
             <label htmlFor="window-title">{editing === 'boss' ? '老板键设置' : '修改窗口标题'}</label>
-            {editing === 'boss' && <div style={{ fontSize: 12 }}>手动输入，例如 Ctrl+Alt+K 或 F8</div>}
+            {editing === 'boss' && <div style={{ fontSize: 12, marginBottom: 8 }}>
+              当前：{(store.settings.bossKey || 'Control+L').replace('Control', 'Ctrl').replace('Super', 'Win')}。点击下方后按组合键，保存后生效；Esc 取消。
+            </div>}
             <TitleInput id="window-title" autoFocus value={draft}
+              readOnly={editing === 'boss'} placeholder={editing === 'boss' ? '请按下快捷键，例如 Ctrl+Alt+K 或 F8' : ''}
+              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (editing !== 'boss') return;
+                event.preventDefault(); event.stopPropagation();
+                if (event.key === 'Escape') { setEditing(false); return; }
+                const result = recordShortcut(event);
+                if (result.error) { setDraft(''); setError(result.error); }
+                else if (result.accelerator) { setDraft(result.accelerator); setError(''); }
+              }}
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDraft(event.currentTarget.value)}
               onFocus={(event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.select()}
             />
@@ -62,7 +85,7 @@ export const App = observer(() => {
               <ActionButton type="submit" disabled={!draft.trim()}>保存</ActionButton>
             </TitleActions>
           </TitleEditor>
-        ) : <QuickMenu onChangeTitleClick={beginEdit} onBossKeyClick={() => { setDraft(store.settings.bossKey || 'Control+L'); setError(''); setEditing('boss'); }} />}
+        ) : <QuickMenu onChangeTitleClick={beginEdit} onBossKeyClick={beginBossEdit} />}
       </StyledApp>
     </ThemeProvider>
   );

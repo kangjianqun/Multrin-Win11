@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync, renameSync, appendFileSync, existsSync, unlinkSync, readdirSync } from 'fs';
-import { join } from 'path';
+import { join, isAbsolute } from 'path';
 import { spawn, ChildProcess } from 'child_process';
 
 interface RecoveryWindow {
@@ -41,6 +41,9 @@ export class WindowRecovery {
   }
 
   public track(window: RecoveryWindow) {
+    if ([this.script, this.modulePath].some(file => typeof file !== 'string' || !isAbsolute(file) || !existsSync(file))) {
+      throw new Error('窗口恢复程序路径无效，请重新安装修复版本');
+    }
     if (!Number.isInteger(window.processId) || window.processId <= 0) {
       throw new Error('Cannot record window process for recovery');
     }

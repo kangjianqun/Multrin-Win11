@@ -71,11 +71,14 @@ jobs:
       - name: Check native window shell policy
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs
 
-      - name: Build Windows x64 installer and portable ZIP
+      - name: Build Windows x64 installer
         run: yarn package-win-local
 
       - name: Check packaged recovery watchdog
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
+
+      - name: Check packaged application entry and actual visibility
+        run: node scripts/test-installed-app.cjs
 
       - name: Upload Windows downloads
         uses: actions/upload-artifact@v7
@@ -83,7 +86,6 @@ jobs:
           name: Multrin-Win11-x64
           path: |
             dist/*.exe
-            dist/*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -93,6 +95,6 @@ jobs:
           @'
           ## Windows build completed
           Download **Multrin-Win11-x64** from this run's Artifacts section.
-          Extract the download and run the Setup EXE to install, or extract the app ZIP to use the portable build.
+          Extract the artifact download and run Multrin.exe to install.
           This is an unsigned test build. Native window compatibility still needs Windows 11 testing.
           '@ >> $env:GITHUB_STEP_SUMMARY

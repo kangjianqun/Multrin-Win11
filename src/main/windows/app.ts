@@ -710,6 +710,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   public setBossHidden(hidden: boolean): Promise<void> {
+    if (this.isClosing) return Promise.reject(new Error('窗口正在释放并退出'));
     if (this.bossTransition) return this.bossTransition;
     if (this.isDestroyed() || (this.isBossHidden === hidden && !this.visibilityFailed)) return Promise.resolve();
     const transition = this.changeBossVisibility(hidden);
@@ -742,7 +743,7 @@ export class AppWindow extends BrowserWindow {
         if (this.isDestroyed()) return;
         this.menu.hide();
         await setVisibility([...this.containers], false);
-        if (this.isDestroyed()) return;
+        if (this.isDestroyed() || this.isClosing) return;
         await this.setHostVisibility(false);
       } else {
         await this.setHostVisibility(true);
@@ -761,14 +762,15 @@ export class AppWindow extends BrowserWindow {
       this.visibilityFailed = true;
       this.isBossHidden = false;
       windowRecovery.log(`boss transition error: ${error.message}`);
-      if (!this.isDestroyed()) {
-        await this.setHostVisibility(true);
+      if (!this.isDestroyed() && !this.isClosing) {
+        try { await this.setHostVisibility(true); }
+        catch (restoreError) { windowRecovery.log(`host rollback failed: ${restoreError.message}`); }
         const selected = this.selectedContainer;
         if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
           try { await selected.setBossVisibility(true); }
           catch (restoreError) { windowRecovery.log(`boss rollback failed: ${restoreError.message}`); }
         }
-        this.webContents.send('attachment-error', '窗口未及时响应，已取消老板键操作。请重试或将该窗口移出收纳。');
+        this.webContents.send('attachment-error', `窗口操作未完成：${error.message}。已保留恢复入口，请重试。`);
       }
       throw error;
     } finally {
@@ -780,11 +782,15 @@ export class AppWindow extends BrowserWindow {
     return id === this.getHandle() || this.containers.some(container => container.windows.some(window => window.id === id));
   }
 
-  public setHostVisibility(visible: boolean) {
+  public get isClosing() { return !!(this.releaseInProgress || this.closePrepared); }
+
+  public async setHostVisibility(visible: boolean) {
     const addon: any = require('node-window-manager').addon;
-    return windowExecutor.run({ type: 'visibility', visible, entry: {
+    const result = await windowExecutor.run({ type: 'visibility', visible, entry: {
       id: this.getHandle(), processId: process.pid, stamp: addon.getProcessStamp(process.pid),
     } });
+    if (!result || result.gone || result.visible !== visible) throw new Error('宿主窗口显隐结果校验失败');
+    return result;
   }
 
   public async activateRestoredWindow() {
