@@ -1,16 +1,35 @@
-import { ipcMain, app, Menu, webContents, globalShortcut, dialog } from 'electron';
+import { ipcMain, app, Menu, webContents, globalShortcut, dialog, Tray, nativeImage } from 'electron';
 import { resolve } from 'path';
 import { platform, homedir } from 'os';
 import { AppWindow } from './windows/app';
 import { autoUpdater } from 'electron-updater';
 import { Settings } from './settings';
 import { BossKey } from './boss-key';
+import { WindowRecovery } from './window-recovery';
+import { WindowExecutor } from './window-executor';
+import { VisibilityController } from './visibility-controller';
 
 app.name = 'Multrin';
 
 ipcMain.setMaxListeners(0);
 
 app.setPath('userData', resolve(homedir(), '.multrin'));
+
+const helperScript = app.isPackaged ? resolve(process.resourcesPath, 'window-recovery.cjs') :
+  resolve(app.getAppPath(), 'scripts/window-recovery.cjs');
+export const windowRecovery = new WindowRecovery(resolve(homedir(), '.multrin/recovery'),
+  helperScript, require.resolve('node-window-manager'),
+  platform() === 'win32' ? require('node-window-manager').addon.getProcessStamp(process.pid) : '');
+export const windowExecutor = new WindowExecutor(helperScript, require.resolve('node-window-manager'),
+  pid => require('node-window-manager').addon.allowHostedForeground(pid));
+export let visibilityController: VisibilityController;
+let tray: Tray;
+const report = (error: Error) => { windowRecovery.log(error.stack || error.message); console.error(error); };
+const requestVisibility = (hidden: boolean) => {
+  if (visibilityController) visibilityController.request(hidden).catch(report);
+};
+
+process.on('uncaughtExceptionMonitor', (error) => windowRecovery.log(`uncaught: ${error.stack}`));
 
 export const appWindows: AppWindow[] = [];
 
@@ -20,9 +39,7 @@ if (!gotTheLock) {
   app.quit();
 } else {
   app.on('second-instance', (e, argv) => {
-    if (appWindows.length > 0) {
-      appWindows.push(new AppWindow());
-    }
+    requestVisibility(false);
   });
 }
 
@@ -64,13 +81,27 @@ app.on('ready', () => {
 
   appWindows.push(new AppWindow());
 
-  const bossKey = new BossKey(globalShortcut, iohook, () => {
-    const windows = appWindows.filter((window) => !window.isDestroyed());
-    const hide = windows.some((window) => !window.isBossHidden);
-    for (const window of windows) {
-      try { window.setBossHidden(hide); } catch (error) { console.error(error); }
-    }
-  });
+  const updateTray = () => {
+    if (!tray) return;
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '还原窗口', click: () => requestVisibility(false) },
+      { label: '隐藏到托盘', click: () => requestVisibility(true) },
+      { type: 'separator' },
+      { label: '重试恢复遗留窗口', click: () => windowRecovery.recoverSaved() },
+      { label: '释放窗口并退出', click: () => { for (const window of [...appWindows]) window.close(); } },
+    ]));
+    tray.setToolTip(visibilityController.phase === 'partial-error' ? 'Multrin：部分窗口操作失败，可重试恢复' : 'Multrin');
+  };
+  visibilityController = new VisibilityController(() => appWindows,
+    () => { const active = require('node-window-manager').windowManager.getActiveWindow(); return active ? active.id : 0; }, updateTray);
+  tray = new Tray(nativeImage.createFromPath(app.isPackaged ? resolve(process.resourcesPath, 'tray.ico') :
+    resolve(app.getAppPath(), 'static/app-icons/icon.ico')));
+  tray.on('double-click', () => visibilityController.toggle().catch(report));
+  updateTray();
+  const noteInput = () => visibilityController.noteInput();
+  iohook.on('mousedown', noteInput); iohook.on('keydown', noteInput);
+  ipcMain.on('hide-to-tray', () => requestVisibility(true));
+  const bossKey = new BossKey(globalShortcut, iohook, () => visibilityController.toggle().catch(report));
   const initializeBossKey = () => {
     const result = bossKey.setAccelerator(settings.object.bossKey || 'Control+L');
     if (!result.ok) dialog.showErrorBox('老板键注册失败', '请在三点菜单的老板键设置中更换快捷键。');
@@ -83,7 +114,11 @@ app.on('ready', () => {
     if (result.ok) settings.setBossKey(result.accelerator);
     event.returnValue = result;
   });
-  app.once('will-quit', () => bossKey.dispose());
+  app.once('will-quit', () => {
+    bossKey.dispose(); windowExecutor.close();
+    iohook.removeListener('mousedown', noteInput); iohook.removeListener('keydown', noteInput);
+    if (tray) tray.destroy();
+  });
 
   autoUpdater.on('update-downloaded', ({ version }) => {
     for (const w of appWindows) {

@@ -47,22 +47,25 @@ assert.deepEqual(revoked, ['blob:icon']); assert.deepEqual(store.tabsStore.tabs,
 console.log('PASS repeated close is idempotent and icon object URLs are released');
 // Window recovery must finish before destroying the host, and delayed drags
 // must not dereference an already destroyed host.
+(async () => {
 const { EventEmitter } = require('events');
 const hooks = new EventEmitter(), nativeExports = {};
-let resetShellOnShow = false;
+const nativeInstances = new Map(), visibilityTimers = [], visibilityRequests = [], trackedWindows = [], forgottenWindows = [];
+let clock = 0, visibilityResponds = true;
+const tickVisibility = () => { clock += 30; visibilityTimers.splice(0).forEach(fn => fn()); };
 class NativeWindow {
-  constructor(id) { this.id = id; this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
+  constructor(id) { this.id = id; this.processId = 100 + id; nativeInstances.set(id, this); this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
   getBounds() { return this.bounds; }
   setBounds(value) { this.bounds = { ...this.bounds, ...value }; }
   isWindow() { return true; }
   setOwner(value) { this.owner = value; }
   getOwner() { return { id: this.owner }; }
+  getMonitor() { return { getScaleFactor: () => 1 }; }
   setOpacity(value) { this.opacity = value; }
   toggleTransparency() {}
   bringToTop() {}
   show() {
     this.showCalls = (this.showCalls || 0) + 1; this.nativeVisible = true;
-    if (resetShellOnShow) { this.owner = null; shellStyle = 0x40000; }
   }
   isVisible() { return this.nativeVisible; }
   hide() { this.nativeVisible = false; }
@@ -70,13 +73,26 @@ class NativeWindow {
 let shellStyle = 0x40000, shellWrites = 0;
 const shellAddon = {
   getWindowShellStyle: () => shellStyle,
+  getProcessStamp: () => "stamp",
+  getWindowOwner: id => nativeInstances.get(id).owner || 0,
+  getWindowBounds: id => nativeInstances.get(id).getBounds(),
+  showHostedWindowAsync(id, visible) { visibilityRequests.push([id, visible]); if (visibilityResponds) nativeInstances.get(id).nativeVisible = visible; return true; },
   setWindowShellStyle(id, value) { if (value !== shellStyle) shellWrites++; shellStyle = value; },
 };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/process-window.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
-}).outputText, { exports: nativeExports, process: { platform: 'win32' }, require: name => {
+}).outputText, { exports: nativeExports, process: { platform: 'win32' },
+  setTimeout: fn => visibilityTimers.push(fn), Date: { now: () => clock }, require: name => {
   if (name === 'node-window-manager') return { Window: NativeWindow, addon: shellAddon };
-  if (name === '.') return { iohook: hooks };
+  if (name === '.') return { iohook: hooks, windowExecutor: { async run(command) {
+    const target = nativeInstances.get(command.entry.id);
+    if (command.type === 'collect') return [];
+    if (command.type === 'release') { target.owner = null; target.nativeVisible = true; shellStyle = command.entry.shellStyle; return; }
+    if (command.type === 'activate') return true;
+    visibilityRequests.push([command.entry.id, command.visible]);
+    if (!visibilityResponds) throw Error('Window visibility timed out');
+    target.nativeVisible = command.visible;
+  } }, windowRecovery: { track(value) { trackedWindows.push(value); }, forget(id) { forgottenWindows.push(id); } } };
   if (name === 'os') return { release: () => '10' };
   throw Error(name);
 } });
@@ -112,24 +128,48 @@ shellWindow.attachToHost();
 assert.equal(shellWindow.owner, 123);
 assert.equal(shellStyle, 0x80, 'hosted apps must not force a separate taskbar entry');
 shellWindow.hide();
-// Model an app that restores its own top-level registration during hide/show.
-shellWindow.owner = null; shellStyle = 0x40000;
-resetShellOnShow = true;
+// Ordinary switching must never rewrite another process's owner or shell styles.
+const writes = shellWrites;
 shellWindow.show();
-resetShellOnShow = false;
-assert.equal(shellWindow.owner, 123); assert.equal(shellStyle, 0x80);
-const writes = shellWrites, showCalls = shellWindow.showCalls;
-shellWindow.parkForSwitch(); shellWindow.show(); shellWindow.ensureHostRegistration();
-assert.equal(shellWrites, writes, 'valid shell style must not be changed every switch');
+const showCalls = shellWindow.showCalls;
+shellWindow.parkForSwitch(); shellWindow.show();
+assert.equal(shellWrites, writes, 'switching must not rewrite shell flags');
 assert.equal(shellWindow.showCalls, showCalls, 'ordinary switching still avoids native show');
 shellWindow.attachToHost(); // Must not overwrite the original flags on reattach.
-shellWindow.detach(true);
+await shellWindow.releaseForExit();
 assert.equal(shellStyle, 0x40000, 'detach must restore the original taskbar flags');
 assert.equal(shellWindow.owner, null);
-console.log('PASS hosted shell flags and owner are repaired after restore and original flags return on detach');
+assert(trackedWindows.some(w => w.id === 2 && w.processId === 102 && w.shellStyle === 0x40000));
+assert(forgottenWindows.includes(2));
+console.log('PASS recovery state is captured at attachment and original flags return on detach');
 
 shellStyle = 0x80;
 const originallyTool = new nativeExports.ProcessWindow(3, { getHandle: () => 123 });
-originallyTool.attachToHost(); originallyTool.detach(true);
+originallyTool.attachToHost(); await originallyTool.releaseForExit();
 assert.equal(shellStyle, 0x80, 'original tool windows must remain tool windows after detach');
 console.log('PASS detach preserves originally hidden taskbar styles');
+
+(async () => {
+  shellStyle = 0x40000;
+  const bossWindow = new nativeExports.ProcessWindow(4, { getHandle: () => 123, isMinimized: () => false, getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) });
+  bossWindow.attachToHost();
+  const beforeWrites = shellWrites, beforeShows = bossWindow.showCalls || 0;
+  bossWindow.bringToTop = () => { throw Error('boss restore must not attach input queues'); };
+  const hide = bossWindow.setBossVisibility(false);
+  tickVisibility(); await hide;
+  assert.equal(bossWindow.nativeVisible, false);
+  const show = bossWindow.setBossVisibility(true);
+  tickVisibility(); await show;
+  assert.equal(bossWindow.nativeVisible, true);
+  assert.equal(shellWrites, beforeWrites);
+  assert.equal(bossWindow.showCalls || 0, beforeShows);
+  assert.deepEqual(visibilityRequests.slice(-2), [[4, false], [4, true]]);
+  console.log('PASS boss hide and restore use asynchronous visibility without style changes or forced activation');
+  visibilityResponds = false;
+  const unresponsive = bossWindow.setBossVisibility(false);
+  for (let i = 0; i < 51; i++) tickVisibility();
+  await assert.rejects(unresponsive, /timed out/);
+  console.log('PASS unresponsive external window has a bounded visibility timeout');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+})().catch(error => { console.error(error); process.exitCode = 1; });

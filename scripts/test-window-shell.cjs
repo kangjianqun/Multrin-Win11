@@ -2,9 +2,39 @@
 const assert = require('assert');
 const { app, BrowserWindow } = require('electron');
 const { addon, Window } = require('node-window-manager');
+const { spawn } = require('child_process');
+const fs = require('fs'), path = require('path'), os = require('os');
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitUntil(check, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (!check()) {
+    if (Date.now() >= deadline) throw Error('Native window check timed out');
+    await delay(30);
+  }
+}
+function message(child) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.removeListener('message', receive); reject(Error('Child window did not respond')); }, 8000);
+    function receive(value) { clearTimeout(timer); resolve(value); }
+    child.once('message', receive);
+  });
+}
 app.disableHardwareAcceleration();
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (process.argv.includes('--child-window')) {
+    const childWindow = new BrowserWindow({ show: true });
+    process.on('message', value => {
+      if (value === 'block') {
+        process.send({ blocking: true });
+        const deadline = Date.now() + 1200;
+        while (Date.now() < deadline) {} // Model another app's unresponsive GUI.
+      }
+    });
+    process.send({ handle: Number(childWindow.getNativeWindowHandle().readBigUInt64LE(0)) });
+    return;
+  }
   const host = new BrowserWindow({ show: false });
+  const children = [];
   try {
     const handle = Number(host.getNativeWindowHandle().readBigUInt64LE(0));
     const native = new Window(handle);
@@ -24,10 +54,89 @@ app.whenReady().then(() => {
     assert.equal(addon.getWindowShellStyle(handle), original);
     assert(!native.isVisible(), 'restoring flags must preserve hidden state');
     console.log('Native shell policy smoke check passed');
+
+    // Exercise a different process and input queue, including a blocked GUI.
+    const environment = { ...process.env };
+    delete environment.ELECTRON_RUN_AS_NODE;
+    const child = spawn(process.execPath, [__filename, '--child-window'], {
+      env: environment, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+    });
+    children.push(child);
+    const childInfo = await message(child);
+    const foreign = new Window(childInfo.handle);
+    foreign.setOwner(handle);
+    const foreignStyle = addon.getWindowShellStyle(foreign.id);
+    addon.setWindowShellStyle(foreign.id, 0x80);
+    const blocked = message(child);
+    child.send('block'); await blocked;
+    const start = Date.now();
+    assert(addon.showHostedWindowAsync(foreign.id, false));
+    assert(Date.now() - start < 700, 'foreign GUI must not synchronously block visibility requests');
+    await waitUntil(() => !foreign.isVisible());
+    for (let i = 0; i < 5; i++) {
+      assert(addon.showHostedWindowAsync(foreign.id, true));
+      await waitUntil(() => foreign.isVisible());
+      assert(addon.showHostedWindowAsync(foreign.id, false));
+      await waitUntil(() => !foreign.isVisible());
+    }
+    assert.equal(addon.getWindowShellStyle(foreign.id), 0x80);
+    console.log('Foreign-process hide/restore and blocked GUI checks passed');
+
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-native-recovery-'));
+    const manifest = path.join(directory, 'session.json');
+    const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true,
+    });
+    children.push(sentinel);
+    fs.writeFileSync(manifest, JSON.stringify({ windows: [{ id: foreign.id, processId: foreign.processId,
+      owner: 0, host: handle, shellStyle: foreignStyle, bounds: addon.getWindowBounds(foreign.id) }] }));
+    const packaged = process.argv.includes('--packaged-recovery');
+    const resources = path.resolve(__dirname, '../dist/win-unpacked/resources');
+    const executable = packaged ? path.resolve(resources, '../Multrin.exe') : process.execPath;
+    const script = packaged ? path.join(resources, 'window-recovery.cjs') : path.join(__dirname, 'window-recovery.cjs');
+    const modulePath = packaged ? path.join(resources, 'app.asar/node_modules/node-window-manager/dist/index.js') : require.resolve('node-window-manager');
+    const service = spawn(executable, [script, '--serve', modulePath], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+    });
+    children.push(service);
+    let requestId = 0;
+    const rpc = async command => {
+      const pending = message(service);
+      service.send({ id: ++requestId, command });
+      const reply = await pending;
+      if (reply.error) throw Error(reply.error);
+      return reply.result;
+    };
+    const entry = { id: foreign.id, processId: foreign.processId, stamp: addon.getProcessStamp(foreign.processId) };
+    const foreground = addon.getActiveWindow();
+    await rpc({ type: 'visibility', entry, visible: true });
+    assert(foreign.isVisible());
+    assert.equal(addon.getActiveWindow(), foreground, 'preparation must not steal foreground');
+    await rpc({ type: 'visibility', entry, visible: false });
+    assert(!foreign.isVisible());
+    service.kill();
+    console.log('Independent executor visibility and foreground preservation checks passed');
+    const watcher = spawn(executable, [script, manifest, String(sentinel.pid), modulePath], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true,
+    });
+    children.push(watcher);
+    await waitUntil(() => fs.existsSync(`${manifest}.ready`), 8000);
+    assert(!foreign.isVisible(), 'watchdog must not undo an intentional boss hide');
+    sentinel.kill();
+    await waitUntil(() => watcher.exitCode !== null, 15000);
+    assert.equal(watcher.exitCode, 0);
+    assert(foreign.isVisible());
+    assert.equal(addon.getWindowShellStyle(foreign.id), foreignStyle);
+    assert.equal(addon.getWindowOwner(foreign.id), 0);
+    fs.rmdirSync(directory, { recursive: true });
+    console.log(`${packaged ? 'Packaged' : 'Development'} watchdog recovered a foreign window after parent termination`);
+    for (const child of children) if (child.exitCode === null) child.kill();
     host.destroy();
     app.quit();
   } catch (error) {
     console.error(error);
+    for (const child of children) if (child.exitCode === null) child.kill();
     host.destroy();
     app.exit(1);
   }

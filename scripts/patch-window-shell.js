@@ -14,6 +14,22 @@ module.exports = function patchWindowShell(directory) {
     exports.Set("setWindowShellStyle", Napi::Function::New(env, multrinSetWindowShellStyle));`);
     fs.writeFileSync(file, source);
   }
+  // Also upgrade an already patched checkout; yarn rebuild may be repeated.
+  if (!source.includes('exports.Set("showHostedWindowAsync"')) {
+    const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
+    if (!init.test(source)) throw new Error('Unsupported node-window-manager Windows source');
+    source = source.replace(init, match => `${match}\n    exports.Set("showHostedWindowAsync", Napi::Function::New(env, multrinShowWindowAsync));`);
+    fs.writeFileSync(file, source);
+  }
   fs.copyFileSync(path.join(__dirname, '../native/window-shell.inc'),
     path.join(directory, 'lib/multrin-window-shell.inc'));
+  for (const [name, fn] of Object.entries({ getProcessStamp: 'multrinProcessStamp',
+    positionHostedWindow: 'multrinPositionWindow', activateHostedWindow: 'multrinActivateWindow',
+    allowHostedForeground: 'multrinAllowForeground' })) {
+    if (!source.includes(`exports.Set("${name}"`)) {
+      source = source.replace(/Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/,
+        match => `${match}\n    exports.Set("${name}", Napi::Function::New(env, ${fn}));`);
+    }
+  }
+  fs.writeFileSync(file, source);
 };

@@ -15,7 +15,7 @@ import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 import { ProcessWindow } from '../process-window';
 import { Container } from '../container';
 import * as fileIcon from 'extract-file-icon';
-import { iohook, appWindows } from '..';
+import { iohook, appWindows, windowRecovery, windowExecutor, visibilityController } from '..';
 import { MenuWindow } from './menu';
 import Vibrant = require('node-vibrant');
 
@@ -49,6 +49,9 @@ export class AppWindow extends BrowserWindow {
   private height = 700;
   private hiddenContainers = new Set<number>();
   private isSwitchingContainer = false;
+  private bossTransition: Promise<void>;
+  private releaseInProgress = false;
+  private closePrepared = false;
   private captureDisposers: Array<() => void> = [];
   private registeredShortcuts = new Set<string>();
 
@@ -107,7 +110,7 @@ export class AppWindow extends BrowserWindow {
     }
 
     const updateBounds = () => {
-      if (this.isBossHidden) return;
+      if (this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
       this.isMoving = true;
 
       if (platform() === 'darwin') {
@@ -128,7 +131,21 @@ export class AppWindow extends BrowserWindow {
     this.on('move', updateBounds);
     this.on('resize', updateBounds);
 
-    this.on('close', () => {
+    this.on('close', (event: any) => {
+      const hosted = this.containers.reduce((all, container) => all.concat(container.windows), [] as ProcessWindow[]);
+      if (!this.closePrepared && hosted.some(window => !!window.releaseForExit)) {
+        event.preventDefault();
+        if (this.releaseInProgress) return;
+        this.releaseInProgress = true;
+        Promise.all(hosted.map(window => window.releaseForExit())).then(() => {
+          this.closePrepared = true; this.close();
+        }).catch(error => {
+          this.releaseInProgress = false; this.showInactive();
+          windowRecovery.log(`release failed: ${error.stack}`);
+          this.webContents.send('attachment-error', '部分窗口释放失败，已保留恢复记录。请重试退出或从托盘恢复窗口。');
+        });
+        return;
+      }
       clearInterval(this.interval);
       this.resetDragState();
       for (const dispose of this.captureDisposers) dispose();
@@ -138,7 +155,7 @@ export class AppWindow extends BrowserWindow {
       // Release ownership synchronously, before destroying the host window.
       for (const container of [...this.containers]) {
         for (const window of [...container.windows]) {
-          try { window.detach(true); } catch (error) { console.error(error); }
+          if (!this.closePrepared) try { window.detach(true); } catch (error) { console.error(error); }
         }
       }
     });
@@ -216,7 +233,7 @@ export class AppWindow extends BrowserWindow {
     this.listen(windowManager, 'window-activated', (window: Window) => {
       // hide/show may emit activation notifications synchronously, or enqueue
       // old notifications. Neither should override an in-progress selection.
-      if (this.isSwitchingContainer || this.isDestroyed()) return;
+      if (this.isSwitchingContainer || (visibilityController && visibilityController.busy) || this.isDestroyed()) return;
       try {
         const active = windowManager.getActiveWindow();
         if (!active || active.id !== window.id) return;
@@ -226,7 +243,8 @@ export class AppWindow extends BrowserWindow {
         );
         if (!container) return;
         if (this.isBossHidden) {
-          container.hideWindows();
+          container.setBossVisibility(false).catch((error) =>
+            windowRecovery.log(`cannot re-hide activated window: ${error.message}`));
           return;
         }
         if (this.hiddenContainers.has(container.id)) {
@@ -246,7 +264,7 @@ export class AppWindow extends BrowserWindow {
     });
 
     this.listen(iohook, 'mousedown', ({ x, y, button }: any) => {
-      if (button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer) return;
+      if (button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
       this.mouseDown = true;
@@ -424,7 +442,6 @@ export class AppWindow extends BrowserWindow {
               container.removeWindow(window.id);
               continue;
             }
-            window.ensureHostRegistration();
             const title = window.getTitle();
             if (window.lastTitle !== title) {
               this.webContents.send('update-tab-title', { id: container.id, title });
@@ -690,43 +707,83 @@ export class AppWindow extends BrowserWindow {
     return bounds;
   }
 
-  public setBossHidden(hidden: boolean) {
-    if (this.isDestroyed() || this.isBossHidden === hidden) return;
+  public setBossHidden(hidden: boolean): Promise<void> {
+    if (this.bossTransition) return this.bossTransition;
+    if (this.isDestroyed() || this.isBossHidden === hidden) return Promise.resolve();
+    const transition = this.changeBossVisibility(hidden);
+    this.bossTransition = transition;
+    const clear = () => { if (this.bossTransition === transition) this.bossTransition = null; };
+    transition.then(clear, clear);
+    return transition;
+  }
+
+  private async changeBossVisibility(hidden: boolean) {
     this.isBossHidden = hidden;
     const wasSwitching = this.isSwitchingContainer;
     this.isSwitchingContainer = true;
+    windowRecovery.log(`boss ${hidden ? 'hide' : 'restore'} start; tabs=${this.containers.length}`);
+    const setVisibility = async (containers: Container[], visible: boolean) => {
+      // Finish all requests before rollback. A late hide must not race restore.
+      const errors: Error[] = [];
+      await Promise.all(containers.map(async (container) => {
+        try { await container.setBossVisibility(visible); }
+        catch (error) { errors.push(error); }
+      }));
+      if (errors.length) throw errors[0];
+    };
     try {
       // Invalidate delayed capture callbacks on both hide and restore.
       this.resetDragState();
       if (hidden) {
+        await windowRecovery.ensureReady();
+        if (this.isDestroyed()) return;
         this.menu.hide();
-        for (const container of this.containers) {
-          try { container.hideWindows(); } catch (error) { console.error(error); }
-        }
+        await setVisibility([...this.containers], false);
+        if (this.isDestroyed()) return;
         this.hide();
       } else {
-        for (const container of this.containers) {
-          for (const window of container.windows) {
-            try { window.ensureHostRegistration(); } catch (error) { console.error(error); }
-          }
-        }
-        if (this.isMinimized()) this.restore();
-        this.show();
+        this.showInactive();
         const selected = this.selectedContainer;
         // Windows may restore owned popups together with their owner.
         // Reassert the visibility of every tab before activating the current one.
-        for (const container of this.containers) {
-          if (container !== selected || this.hiddenContainers.has(container.id)) {
-            try { container.hideWindows(); } catch (error) { console.error(error); }
-          }
-        }
+        await setVisibility(this.containers.filter((container) =>
+          container !== selected || this.hiddenContainers.has(container.id)), false);
+        if (this.isDestroyed()) return;
         if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
-          try { selected.showWindows(); } catch (error) { console.error(error); }
-        } else this.focus();
+          await selected.setBossVisibility(true);
+        }
       }
+      windowRecovery.log(`boss ${hidden ? 'hide' : 'restore'} complete`);
+    } catch (error) {
+      this.isBossHidden = false;
+      windowRecovery.log(`boss transition error: ${error.message}`);
+      if (!this.isDestroyed()) {
+        this.showInactive();
+        const selected = this.selectedContainer;
+        if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
+          try { await selected.setBossVisibility(true); }
+          catch (restoreError) { windowRecovery.log(`boss rollback failed: ${restoreError.message}`); }
+        }
+        this.webContents.send('attachment-error', '窗口未及时响应，已取消老板键操作。请重试或将该窗口移出收纳。');
+      }
+      throw error;
     } finally {
       this.isSwitchingContainer = wasSwitching;
     }
+  }
+
+  public ownsWindow(id: number) {
+    return id === this.getHandle() || this.containers.some(container => container.windows.some(window => window.id === id));
+  }
+
+  public async activateRestoredWindow() {
+    if (this.selectedContainer && !this.hiddenContainers.has(this.selectedContainer.id)) {
+      const window = this.selectedContainer.windows[0];
+      if (window) return window.activateForRestore();
+    }
+    const addon: any = require('node-window-manager').addon;
+    return windowExecutor.run({ type: 'activate', entry: { id: this.getHandle(),
+      processId: process.pid, stamp: addon.getProcessStamp(process.pid) } });
   }
 
   private publishHiddenState() {
@@ -769,6 +826,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   public selectContainer(container: Container) {
+    if (visibilityController && visibilityController.busy) return;
     if (!container || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer || this.isBossHidden) return;
     if (container === this.selectedContainer) return;
 

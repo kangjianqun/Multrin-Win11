@@ -50,5 +50,9 @@
     "category": "public.app-category.navigation"
   },
   "npmRebuild": false,
+  "extraResources": [
+    { "from": "scripts/window-recovery.cjs", "to": "window-recovery.cjs" },
+    { "from": "static/app-icons/icon.ico", "to": "tray.ico" }
+  ],
   "artifactName": "Multrin.${ext}"
 }

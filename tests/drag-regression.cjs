@@ -18,6 +18,7 @@ function fixture(realContainer = false) {
     setOwner() {}
     attachToHost() {}
     ensureHostRegistration() {}
+    setBossVisibility() { return Promise.resolve(); }
     show() {}
     hide() {}
     parkForSwitch() {}
@@ -53,7 +54,7 @@ function fixture(realContainer = false) {
     '~/renderer/views/app/constants/design': { TOOLBAR_HEIGHT: 40 },
     '../process-window': { ProcessWindow }, '../container': { Container },
     'extract-file-icon': () => { if (failIcon) throw Error('missing icon'); return Buffer.alloc(0); },
-    '..': { iohook: hooks }, './menu': { MenuWindow: class {} }, 'node-vibrant': {},
+    '..': { iohook: hooks, windowRecovery: { log() {}, ensureReady() { return Promise.resolve(); } } }, './menu': { MenuWindow: class {} }, 'node-vibrant': {},
   };
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 } }).outputText;
   const exports = {};
@@ -69,7 +70,7 @@ function fixture(realContainer = false) {
     webContents: { send: (...args) => sent.push(args) },
     menu: { hide() {}, webContents: { send: (...args) => sent.push(['menu', ...args]) } },
     on: hostEvents.on.bind(hostEvents), isMinimized: () => false, isDestroyed: () => false, isFocused: () => false,
-    hide() {}, show() {}, restore() {}, focus() {}, getHandle: () => 1, getNativeWindowHandle: () => Buffer.from([1,0,0,0]),
+    hide() {}, show() {}, showInactive() {}, restore() {}, focus() {}, getHandle: () => 1, getNativeWindowHandle: () => Buffer.from([1,0,0,0]),
     getBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
     getContentBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
   });
@@ -260,38 +261,40 @@ test('closing a hidden app removes it from the restoration list', () => {
   assert.equal(f.app.hiddenContainers.size, 0);
   assert.equal(f.sent.filter(x => x[0] === 'hidden-tabs-state').pop()[1].ids.length, 0);
 });
-test('boss hide restores only the selected app and preserves individually hidden tabs', () => {
+test('boss hide restores only the selected app and preserves individually hidden tabs', async () => {
   const f = fixture(); let hostHidden = 0, hostShown = 0, aShown = 0, bShown = 0, appsHidden = 0;
-  const a = { id: 1, windows: [{ id: 10 }], hideWindows() { appsHidden++; }, showWindows() { aShown++; } };
-  const b = { id: 2, windows: [{ id: 20 }], hideWindows() { appsHidden++; }, showWindows() { bShown++; } };
+  const a = { id: 1, windows: [{ id: 10 }], setBossVisibility(visible) { if (visible) aShown++; else appsHidden++; } };
+  const b = { id: 2, windows: [{ id: 20 }], setBossVisibility(visible) { if (visible) bShown++; else appsHidden++; } };
   f.app.containers = [a, b]; f.app.selectedContainer = a; f.app.hiddenContainers.add(2);
-  f.app.hide = () => hostHidden++; f.app.show = () => hostShown++;
-  f.app.setBossHidden(true); f.app.setBossHidden(true);
+  f.app.hide = () => hostHidden++; f.app.showInactive = () => hostShown++;
+  const pending = f.app.setBossHidden(true);
+  assert.equal(f.app.setBossHidden(true), pending);
+  await pending;
   assert.equal(hostHidden, 1); assert.equal(appsHidden, 2);
   f.app.selectContainer(b); assert.equal(f.app.selectedContainer, a);
-  f.app.setBossHidden(false);
+  await f.app.setBossHidden(false);
   assert.equal(hostShown, 1); assert.equal(aShown, 1); assert.equal(bShown, 0);
   assert(f.app.hiddenContainers.has(2));
 });
 test('activation while boss-hidden does not reveal the host or any hosted app', () => {
   const f = fixture(); let rehidden = 0;
-  const tab = { id: 1, windows: [{ id: 10 }], hideWindows() { rehidden++; } };
+  const tab = { id: 1, windows: [{ id: 10 }], setBossVisibility() { rehidden++; return Promise.resolve(); } };
   f.app.containers = [tab]; f.app.selectedContainer = tab; f.app.isBossHidden = true;
-  f.app.focus = f.app.show = () => { throw Error('must remain hidden'); };
+  f.app.focus = f.app.showInactive = () => { throw Error('must remain hidden'); };
   f.setActive(10); f.wm.emit('window-activated', { id: 10 });
   assert.equal(rehidden, 1); assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
 });
-test('restoring the host re-hides noncurrent tabs and ignores activation during restore', () => {
+test('restoring the host re-hides noncurrent tabs and ignores activation during restore', async () => {
   const f = fixture(); let shown = 0, rehidden = 0;
-  const selected = { id: 1, windows: [{ id: 10 }], hideWindows() {}, showWindows() { shown++; } };
-  const other = { id: 2, windows: [{ id: 20 }], hideWindows() { rehidden++; }, showWindows() {} };
+  const selected = { id: 1, windows: [{ id: 10 }], setBossVisibility(visible) { if (visible) shown++; } };
+  const other = { id: 2, windows: [{ id: 20 }], setBossVisibility(visible) { if (!visible) rehidden++; } };
   f.app.containers = [selected, other]; f.app.selectedContainer = selected;
   f.app.hiddenContainers.add(2); f.app.isBossHidden = true;
-  f.app.show = () => {
+  f.app.showInactive = () => {
     f.setActive(20); f.wm.emit('window-activated', { id: 20 });
     assert(f.app.isSwitchingContainer);
   };
-  f.app.setBossHidden(false);
+  await f.app.setBossHidden(false);
   assert.equal(rehidden, 1); assert.equal(shown, 1);
   assert.equal(f.app.selectedContainer, selected);
   assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
@@ -314,13 +317,13 @@ test('prepare geometry before show and skip resize if bounds already match', () 
   tab.showWindows(); assert.deepEqual(calls, ['resize', 'show']);
   calls.length = 0; tab.showWindows(); assert.deepEqual(calls, ['show']);
 });
-test('background hosted window is never captured as an external window after boss restore', () => {
+test('background hosted window is never captured as an external window after boss restore', async () => {
   const f = fixture(true);
   f.app.containers = [10, 20, 30, 40, 50].map(id => new f.Container(f.app, new f.ProcessWindow(id), false));
   f.app.selectedContainer = f.app.containers[0];
   f.ipc.emit('toggle-attaching-1', {}, true);
   for (const id of [20, 30]) {
-    f.app.setBossHidden(true); f.app.setBossHidden(false);
+    await f.app.setBossHidden(true); await f.app.setBossHidden(false);
     f.setActive(id); down(f); f.flush();
     assert.equal(f.app.draggedWindow, null);
     up(f); f.flush();
@@ -347,14 +350,14 @@ test('duplicate HWND cannot publish another tab or change its original layout an
   assert.equal(f.app.selectedContainer, original);
   assert(f.sent.some(x => x[0] === 'remove-tab' && x[1] === duplicate.id));
 });
-test('boss restore invalidates pending mouse capture and rejects input during restoration', () => {
+test('boss restore invalidates pending mouse capture and rejects input during restoration', async () => {
   const f = fixture(); f.ipc.emit('toggle-attaching-1', {}, true);
   f.app.isBossHidden = true;
-  f.app.show = () => { down(f); assert(!f.app.mouseDown); };
-  f.app.setBossHidden(false); f.flush();
+  f.app.showInactive = () => { down(f); assert(!f.app.mouseDown); };
+  await f.app.setBossHidden(false); f.flush();
   assert.equal(f.app.draggedWindow, null);
   down(f); // Queue the delayed capture, then hide/restore before it fires.
-  f.app.setBossHidden(true); f.app.setBossHidden(false); f.flush();
+  await f.app.setBossHidden(true); await f.app.setBossHidden(false); f.flush();
   assert.equal(f.app.draggedWindow, null);
 });
 test('stale drag candidate referring to another hosted tab cannot create a preview', () => {
@@ -366,6 +369,39 @@ test('stale drag candidate referring to another hosted tab cannot create a previ
   assert.equal(f.app.willAttachWindow, false);
   assert.equal(f.sent.filter(x => x[0] === 'add-tab').length, 0);
   assert.equal(f.app.containers.length, 2);
+});
+test('boss transition waits for all apps and rejects repeated toggles until complete', async () => {
+  const f = fixture(); let complete, hostHidden = 0;
+  const app = { id: 1, windows: [], setBossVisibility() { return new Promise(resolve => { complete = resolve; }); } };
+  f.app.containers = [app]; f.app.selectedContainer = app;
+  f.app.hide = () => hostHidden++;
+  const transition = f.app.setBossHidden(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.app.setBossHidden(false), transition);
+  assert.equal(hostHidden, 0); assert(f.app.isSwitchingContainer);
+  complete(); await transition;
+  assert.equal(hostHidden, 1); assert(!f.app.isSwitchingContainer);
+});
+test('unresponsive boss hide cancels host hiding, reports error, and restores the selected app', async () => {
+  const f = fixture(); let hostHidden = 0, restored = 0;
+  f.app.hide = () => hostHidden++;
+  f.app.containers = [{ id: 1, windows: [], setBossVisibility(visible) {
+    if (!visible) return Promise.reject(Error('timeout'));
+    restored++;
+  } }];
+  f.app.selectedContainer = f.app.containers[0];
+  await assert.rejects(f.app.setBossHidden(true), /timeout/);
+  assert.equal(hostHidden, 0); assert.equal(restored, 1);
+  assert.equal(f.app.isBossHidden, false); assert.equal(f.app.isSwitchingContainer, false);
+  assert(f.sent.some(x => x[0] === 'attachment-error'));
+});
+test('interval refresh never repairs foreign owner or shell styles', () => {
+  const f = fixture(); let titles = 0;
+  f.app.containers = [{ id: 1, windows: [{ id: 10, isWindow: () => true,
+    getTitle() { titles++; return 'App'; },
+    ensureHostRegistration() { throw Error('must not poll foreign shell style'); },
+  }] }];
+  f.app.intervalCallback(); assert.equal(titles, 1);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }

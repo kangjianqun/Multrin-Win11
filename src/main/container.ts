@@ -256,4 +256,8 @@ export class Container {
       else window.hide();
     }
   }
+
+  public setBossVisibility(visible: boolean) {
+    return Promise.all(this.windows.map((window) => window.setBossVisibility(visible)));
+  }
 }

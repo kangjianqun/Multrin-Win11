@@ -1,0 +1,42 @@
+const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm'), assert = require('assert');
+const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-executor-'));
+const exported = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/window-executor.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
+}).outputText, { exports: exported, require, process, setTimeout, clearTimeout });
+const adapter = path.join(directory, 'native.cjs');
+fs.writeFileSync(adapter, `
+const visible = new Map([[4,true],[8,true],[12,true],[16,true]]);
+const bounds = { x: 0, y: 0, width: 500, height: 400 };
+exports.addon = {
+  isWindow: id => visible.has(id), initWindow: () => ({processId:100}), getProcessStamp: () => 'stamp',
+  getWindows: () => [4,8,12], getWindowOwner: id => id === 8 ? 4 : 0,
+  getWindowShellStyle: () => 0x80, getWindowBounds: () => bounds,
+  isWindowVisible: id => visible.get(id),
+  showHostedWindowAsync(id, value) { if (id === 16) while(true) {} visible.set(id,value); return true; },
+  positionHostedWindow(id, value) { Object.assign(bounds, value); return true; },
+  activateHostedWindow: () => true, setWindowOpacity() {}, toggleWindowTransparency() {},
+};`);
+const executor = new exported.WindowExecutor(path.resolve(__dirname, '../scripts/window-recovery.cjs'), adapter);
+(async () => {
+  const entry = { id: 4, processId: 100, stamp: 'stamp', host: 99 };
+  const family = await executor.run({ type: 'collect', entry });
+  assert.equal(family.length, 1); assert.equal(family[0].id, 8);
+  await executor.run({ type: 'visibility', entry, family, visible: false });
+  await executor.run({ type: 'visibility', entry, family, visible: true });
+  console.log('PASS independent executor collects only owner-chain dialogs and serializes visibility commands');
+  const reused = await executor.run({ type: 'visibility', entry: { ...entry, stamp: 'reused' }, visible: false });
+  assert(reused.gone);
+  console.log('PASS executor rejects reused process identities');
+  const blocked = executor.run({ type: 'visibility', entry: { ...entry, id: 16 }, visible: false });
+  const failed = assert.rejects(blocked, /timed out/);
+  const start = Date.now();
+  await executor.run({ type: 'visibility', entry, visible: false });
+  assert(Date.now() - start < 3000);
+  await failed;
+  console.log('PASS a blocked native executor times out without blocking the other queue or the caller');
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  executor.close();
+  if (fs.rmSync) fs.rmSync(directory, { recursive: true, force: true }); else fs.rmdirSync(directory, { recursive: true });
+});

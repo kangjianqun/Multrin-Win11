@@ -1,0 +1,116 @@
+import { mkdirSync, writeFileSync, renameSync, appendFileSync, existsSync, unlinkSync, readdirSync } from 'fs';
+import { join } from 'path';
+import { spawn, ChildProcess } from 'child_process';
+
+interface RecoveryWindow {
+  id: number;
+  processId: number;
+  owner: number;
+  host: number;
+  shellStyle: number;
+  bounds: { x: number; y: number; width: number; height: number };
+  stamp?: string;
+  root?: number;
+  auxiliary?: boolean;
+  restoreVisible?: boolean;
+}
+
+// The watchdog outlives the Electron main process, including native crashes.
+// Only this session's recorded HWND + process ID pairs may be recovered.
+export class WindowRecovery {
+  private windows = new Map<number, RecoveryWindow>();
+  private worker: ChildProcess;
+  private manifest: string;
+
+  constructor(private directory: string, private script: string, private modulePath: string, private parentStamp = '') {
+    this.manifest = join(directory, `${process.pid}-${Date.now()}.json`);
+  }
+
+  public log(message: string) {
+    try {
+      mkdirSync(this.directory, { recursive: true });
+      appendFileSync(join(this.directory, 'recovery.log'), `${new Date().toISOString()} ${message}\n`);
+    } catch (_) {}
+  }
+
+  private save() {
+    mkdirSync(this.directory, { recursive: true });
+    const temporary = `${this.manifest}.tmp`;
+    writeFileSync(temporary, JSON.stringify({ parentStamp: this.parentStamp, windows: Array.from(this.windows.values()) }));
+    renameSync(temporary, this.manifest);
+  }
+
+  public track(window: RecoveryWindow) {
+    if (!Number.isInteger(window.processId) || window.processId <= 0) {
+      throw new Error('Cannot record window process for recovery');
+    }
+    this.windows.set(window.id, window);
+    this.save();
+    if (!this.worker) {
+      if (existsSync(`${this.manifest}.ready`)) unlinkSync(`${this.manifest}.ready`);
+      const worker = spawn(process.execPath, [this.script, this.manifest,
+        String(process.pid), this.modulePath], {
+        detached: true, stdio: 'ignore', windowsHide: true,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      });
+      this.worker = worker;
+      worker.on('error', (error) => {
+        this.log(`watchdog start failed: ${error.message}`);
+        if (this.worker === worker) this.worker = null;
+      });
+      worker.on('exit', () => { if (this.worker === worker) this.worker = null; });
+      worker.unref();
+    }
+  }
+
+  public forget(id: number) {
+    let removed = this.windows.delete(id);
+    for (const [key, window] of this.windows) if (window.root === id) {
+      this.windows.delete(key); removed = true;
+    }
+    if (removed) {
+      this.save();
+      if (!this.windows.size && this.worker) {
+        this.worker.kill();
+        this.worker = null;
+      }
+    }
+  }
+
+  public ensureReady(): Promise<void> {
+    if (!this.windows.size) return Promise.resolve();
+    if (this.worker && this.worker.exitCode !== null) this.worker = null;
+    if (!this.worker) {
+      try { this.track(this.windows.values().next().value); }
+      catch (error) { return Promise.reject(error); }
+    }
+    const deadline = Date.now() + 2000;
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        if (!this.worker || this.worker.exitCode !== null) {
+          return reject(new Error('Window recovery process is unavailable'));
+        }
+        if (existsSync(`${this.manifest}.ready`)) return resolve();
+        if (Date.now() >= deadline) return reject(new Error('Window recovery process did not become ready'));
+        setTimeout(check, 30);
+      };
+      check();
+    });
+  }
+
+  public recoverSaved() {
+    if (!existsSync(this.directory)) return;
+    for (const file of readdirSync(this.directory).filter(name => name.endsWith('.json'))) {
+      if (join(this.directory, file) === this.manifest) continue;
+      const pid = Number(file.split('-')[0]);
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); continue; }
+        catch (error) { if (error.code !== 'ESRCH') continue; }
+      }
+      const worker = spawn(process.execPath, [this.script, join(this.directory, file),
+        'recover', this.modulePath], { detached: true, stdio: 'ignore', windowsHide: true,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+      worker.on('error', error => this.log(error.message)); worker.unref();
+    }
+  }
+}

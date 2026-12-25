@@ -30,6 +30,10 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
     >
       <Content>
         <MenuItems>
+          <MenuItem onClick={() => ipcRenderer.send('hide-to-tray')}>
+            <Icon icon={icons.more} />
+            <MenuItemTitle>隐藏到托盘</MenuItemTitle>
+          </MenuItem>
           <MenuItem onClick={onChangeTitleClick}>
             <Icon as="span" aria-hidden="true" style={{ backgroundImage: 'none', filter: 'none', textAlign: 'center', lineHeight: '20px' }}>T</Icon>
             <MenuItemTitle>修改窗口标题</MenuItemTitle>
