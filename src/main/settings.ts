@@ -7,7 +7,18 @@ import { getPath } from '~/shared/utils/paths';
 import { makeId } from '~/shared/utils/string';
 
 export class Settings extends EventEmitter {
-  public object = { dark: false };
+  public object = { dark: false, bossKey: 'Control+L' };
+
+  public get isLoaded() { return this.loaded; }
+
+  public setBossKey(key: string) {
+    this.object = { ...this.object, bossKey: key };
+    for (const window of appWindows) {
+      window.webContents.send('update-settings', this.object);
+      window.menu.webContents.send('update-settings', this.object);
+    }
+    this.addToQueue();
+  }
 
   private queue: string[] = [];
 
@@ -19,7 +30,9 @@ export class Settings extends EventEmitter {
     ipcMain.on(
       'save-settings',
       (e, { settings }: { settings: string; incognito: boolean }) => {
-        this.object = { ...this.object, ...JSON.parse(settings) };
+        const incoming = JSON.parse(settings);
+        // Boss key updates must go through successful global registration.
+        this.object = { ...this.object, dark: typeof incoming.dark === 'boolean' ? incoming.dark : this.object.dark };
 
         for (const window of appWindows) {
           if (window.webContents.id !== e.sender.id) {

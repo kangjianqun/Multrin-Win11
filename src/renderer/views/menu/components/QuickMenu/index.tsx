@@ -20,7 +20,7 @@ const onAttachClick = () => {
   ipcRenderer.send(`toggle-attaching-${store.id}`, !store.attachingEnabled);
 };
 
-export const QuickMenu = observer(({ onChangeTitleClick }: { onChangeTitleClick: () => void }) => {
+export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onChangeTitleClick: () => void; onBossKeyClick: () => void }) => {
   return (
     <div
       style={{
@@ -37,6 +37,10 @@ export const QuickMenu = observer(({ onChangeTitleClick }: { onChangeTitleClick:
           <MenuItem onClick={onChangeIconClick}>
             <Icon icon={icons.photo}></Icon>
             <MenuItemTitle>Change window icon</MenuItemTitle>
+          </MenuItem>
+          <MenuItem onClick={onBossKeyClick}>
+            <Icon as="span" style={{ backgroundImage: 'none', filter: 'none', textAlign: 'center' }}>⌨</Icon>
+            <MenuItemTitle>老板键设置</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onDarkClick}>
             <Icon icon={icons.theme}></Icon>

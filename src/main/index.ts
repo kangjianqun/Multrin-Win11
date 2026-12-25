@@ -4,6 +4,7 @@ import { platform, homedir } from 'os';
 import { AppWindow } from './windows/app';
 import { autoUpdater } from 'electron-updater';
 import { Settings } from './settings';
+import { BossKey } from './boss-key';
 
 app.name = 'Multrin';
 
@@ -63,23 +64,26 @@ app.on('ready', () => {
 
   appWindows.push(new AppWindow());
 
-  // This binding is application-wide and remains registered while windows
-  // are hidden. Holding the key must not repeatedly reveal/hide the apps.
-  let bossKeyArmed = true;
-  iohook.on('keyup', () => { bossKeyArmed = true; });
-  const bossRegistered = globalShortcut.register('Control+L', () => {
-    if (!bossKeyArmed) return;
-    bossKeyArmed = false;
+  const bossKey = new BossKey(globalShortcut, iohook, () => {
     const windows = appWindows.filter((window) => !window.isDestroyed());
     const hide = windows.some((window) => !window.isBossHidden);
     for (const window of windows) {
       try { window.setBossHidden(hide); } catch (error) { console.error(error); }
     }
   });
-  if (!bossRegistered) {
-    dialog.showErrorBox('老板键注册失败', 'Ctrl+L 可能已被其他程序占用，老板键暂不可用。');
-  }
-  app.once('will-quit', () => globalShortcut.unregister('Control+L'));
+  const initializeBossKey = () => {
+    const result = bossKey.setAccelerator(settings.object.bossKey || 'Control+L');
+    if (!result.ok) dialog.showErrorBox('老板键注册失败', '请在三点菜单的老板键设置中更换快捷键。');
+  };
+  if (settings.isLoaded) initializeBossKey();
+  else settings.once('load', initializeBossKey);
+
+  ipcMain.on('set-boss-key', (event, value: string) => {
+    const result = bossKey.setAccelerator(value);
+    if (result.ok) settings.setBossKey(result.accelerator);
+    event.returnValue = result;
+  });
+  app.once('will-quit', () => bossKey.dispose());
 
   autoUpdater.on('update-downloaded', ({ version }) => {
     for (const w of appWindows) {
