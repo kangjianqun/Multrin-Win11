@@ -53,15 +53,18 @@ export class ProcessWindow extends Window {
   }
 
   public show() {
+    if (!this.isWindow()) return;
     this.setOpacity(1);
     this.toggleTransparency(false);
-
+    super.show();
     this.bringToTop();
   }
 
   public hide() {
-    this.toggleTransparency(true);
-    this.setOpacity(0);
+    if (!this.isWindow()) return;
+    // Alpha=0 leaves WS_VISIBLE set: it is not a real window hide.
+    // Preserve ownership so restoring the host cannot detach this app.
+    super.hide();
   }
 
   public getTitle() {

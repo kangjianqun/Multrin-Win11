@@ -665,21 +665,33 @@ export class AppWindow extends BrowserWindow {
   public setBossHidden(hidden: boolean) {
     if (this.isDestroyed() || this.isBossHidden === hidden) return;
     this.isBossHidden = hidden;
-    if (hidden) {
-      this.resetDragState();
-      this.menu.hide();
-      for (const container of this.containers) {
-        try { container.hideWindows(); } catch (error) { console.error(error); }
+    const wasSwitching = this.isSwitchingContainer;
+    this.isSwitchingContainer = true;
+    try {
+      if (hidden) {
+        this.resetDragState();
+        this.menu.hide();
+        for (const container of this.containers) {
+          try { container.hideWindows(); } catch (error) { console.error(error); }
+        }
+        this.hide();
+      } else {
+        if (this.isMinimized()) this.restore();
+        this.show();
+        const selected = this.selectedContainer;
+        // Windows may restore owned popups together with their owner.
+        // Reassert the visibility of every tab before activating the current one.
+        for (const container of this.containers) {
+          if (container !== selected || this.hiddenContainers.has(container.id)) {
+            try { container.hideWindows(); } catch (error) { console.error(error); }
+          }
+        }
+        if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
+          try { selected.showWindows(); } catch (error) { console.error(error); }
+        } else this.focus();
       }
-      this.hide();
-    } else {
-      if (this.isMinimized()) this.restore();
-      this.show();
-      // Preserve individually hidden tabs; only restore the selected app.
-      const selected = this.selectedContainer;
-      if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
-        try { selected.showWindows(); } catch (error) { console.error(error); }
-      } else this.focus();
+    } finally {
+      this.isSwitchingContainer = wasSwitching;
     }
   }
 

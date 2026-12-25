@@ -58,6 +58,8 @@ class NativeWindow {
   setOpacity(value) { this.opacity = value; }
   toggleTransparency() {}
   bringToTop() {}
+  show() { this.nativeVisible = true; }
+  hide() { this.nativeVisible = false; }
 }
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/process-window.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
@@ -74,3 +76,12 @@ console.log('PASS explicit detach restores visibility and ownership synchronousl
 hosted.owner = 123; hosted.detach(false); hooks.emit('mouseup');
 assert.equal(hosted.owner, null);
 console.log('PASS delayed detach works even after its host has been destroyed');
+
+// Native visibility must change; alpha=0 alone would fail these assertions.
+hosted.owner = 123;
+hosted.show(); assert.equal(hosted.nativeVisible, true);
+hosted.hide(); assert.equal(hosted.nativeVisible, false);
+assert.equal(hosted.opacity, 1, 'native hide must not merely set alpha to zero');
+assert.equal(hosted.owner, 123, 'hiding must preserve its Multrin owner');
+hosted.show(); assert.equal(hosted.nativeVisible, true); assert.equal(hosted.owner, 123);
+console.log('PASS native hide/show changes visibility and preserves owner across boss-key cycles');

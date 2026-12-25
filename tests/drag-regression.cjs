@@ -62,7 +62,7 @@ function fixture(realContainer = false) {
       const index = timers.indexOf(fn); if (index >= 0) timers.splice(index, 1);
     }, setInterval: () => 1, clearInterval() {} });
   const app = Object.create(exports.AppWindow.prototype);
-  Object.assign(app, { id: 1, containers: [], isBossHidden: false, captureDisposers: [], hiddenContainers: new Set(), registeredShortcuts: new Set(), attachingEnabled: false, dragSequence: 0,
+  Object.assign(app, { id: 1, containers: [], isBossHidden: false, isSwitchingContainer: false, captureDisposers: [], hiddenContainers: new Set(), registeredShortcuts: new Set(), attachingEnabled: false, dragSequence: 0,
     webContents: { send: (...args) => sent.push(args) },
     menu: { hide() {}, webContents: { send: (...args) => sent.push(['menu', ...args]) } },
     on: hostEvents.on.bind(hostEvents), isMinimized: () => false, isDestroyed: () => false, isFocused: () => false,
@@ -277,6 +277,22 @@ test('activation while boss-hidden does not reveal the host or any hosted app', 
   f.app.focus = f.app.show = () => { throw Error('must remain hidden'); };
   f.setActive(10); f.wm.emit('window-activated', { id: 10 });
   assert.equal(rehidden, 1); assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
+});
+test('restoring the host re-hides noncurrent tabs and ignores activation during restore', () => {
+  const f = fixture(); let shown = 0, rehidden = 0;
+  const selected = { id: 1, windows: [{ id: 10 }], hideWindows() {}, showWindows() { shown++; } };
+  const other = { id: 2, windows: [{ id: 20 }], hideWindows() { rehidden++; }, showWindows() {} };
+  f.app.containers = [selected, other]; f.app.selectedContainer = selected;
+  f.app.hiddenContainers.add(2); f.app.isBossHidden = true;
+  f.app.show = () => {
+    f.setActive(20); f.wm.emit('window-activated', { id: 20 });
+    assert(f.app.isSwitchingContainer);
+  };
+  f.app.setBossHidden(false);
+  assert.equal(rehidden, 1); assert.equal(shown, 1);
+  assert.equal(f.app.selectedContainer, selected);
+  assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
+  assert.equal(f.app.isSwitchingContainer, false);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }
