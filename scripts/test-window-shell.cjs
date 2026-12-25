@@ -84,14 +84,31 @@ app.whenReady().then(async () => {
     assert(mainResponded && Date.now() - responseStart < 700, 'main process must keep processing events during a foreign GUI stall');
     const hiddenReply = await requested;
     if (hiddenReply.error) throw Error(hiddenReply.error);
-    earlyService.kill();
     await waitUntil(() => !foreign.isVisible());
+    let earlyId = 1;
+    const earlyRPC = async command => {
+      const pending = message(earlyService);
+      earlyService.send({ id: ++earlyId, command });
+      const reply = await pending;
+      if (reply.error) throw Error(reply.error);
+      assert(!reply.result.gone, 'test window identity must remain valid');
+      return reply.result;
+    };
+    await earlyRPC({ type: 'visibility', entry: { id: handle, processId: process.pid,
+      stamp: addon.getProcessStamp(process.pid) }, visible: true });
+    await earlyRPC({ type: 'visibility', entry: { id: foreign.id, processId: foreign.processId,
+      stamp: addon.getProcessStamp(foreign.processId) }, visible: false });
     for (let i = 0; i < 5; i++) {
-      assert(addon.showHostedWindowAsync(foreign.id, true));
+      const foregroundBefore = addon.getActiveWindow();
+      await earlyRPC({ type: 'visibility', entry: { id: foreign.id, processId: foreign.processId,
+        stamp: addon.getProcessStamp(foreign.processId) }, visible: true });
       await waitUntil(() => foreign.isVisible());
-      assert(addon.showHostedWindowAsync(foreign.id, false));
+      assert.equal(addon.getActiveWindow(), foregroundBefore, 'restoration preparation must not take focus');
+      await earlyRPC({ type: 'visibility', entry: { id: foreign.id, processId: foreign.processId,
+        stamp: addon.getProcessStamp(foreign.processId) }, visible: false });
       await waitUntil(() => !foreign.isVisible());
     }
+    earlyService.kill();
     assert.equal(addon.getWindowShellStyle(foreign.id), 0x80);
     console.log('Foreign-process hide/restore and blocked GUI checks passed');
 
