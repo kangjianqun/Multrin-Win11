@@ -67,11 +67,24 @@ app.whenReady().then(async () => {
     foreign.setOwner(handle);
     const foreignStyle = addon.getWindowShellStyle(foreign.id);
     addon.setWindowShellStyle(foreign.id, 0x80);
+    const earlyService = spawn(process.execPath, [path.join(__dirname, 'window-recovery.cjs'), '--serve', require.resolve('node-window-manager')], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+    });
+    children.push(earlyService);
     const blocked = message(child);
     child.send('block'); await blocked;
-    const start = Date.now();
-    assert(addon.showHostedWindowAsync(foreign.id, false));
-    assert(Date.now() - start < 700, 'foreign GUI must not synchronously block visibility requests');
+    const requested = message(earlyService);
+    let mainResponded = false;
+    const responseStart = Date.now();
+    const responsive = new Promise(resolve => setTimeout(() => { mainResponded = true; resolve(); }, 100));
+    earlyService.send({ id: 1, command: { type: 'visibility', entry: { id: foreign.id,
+      processId: foreign.processId, stamp: addon.getProcessStamp(foreign.processId) }, visible: false } });
+    await responsive;
+    assert(mainResponded && Date.now() - responseStart < 700, 'main process must keep processing events during a foreign GUI stall');
+    const hiddenReply = await requested;
+    if (hiddenReply.error) throw Error(hiddenReply.error);
+    earlyService.kill();
     await waitUntil(() => !foreign.isVisible());
     for (let i = 0; i < 5; i++) {
       assert(addon.showHostedWindowAsync(foreign.id, true));

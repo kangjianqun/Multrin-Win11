@@ -75,6 +75,7 @@ function fixture(realContainer = false) {
     getContentBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
   });
   app.activateWindowCapturing();
+  app.setHostVisibility = async visible => { if (visible) app.showInactive(); else app.hide(); };
   return { app, hooks, ipc, wm, sent, hostEvents, shortcuts, ProcessWindow, Container, setActive: (id) => { active = id; },
     failIcon: () => { failIcon = true; }, flush: () => { const copy = timers.splice(0); copy.forEach(fn => fn()); } };
 }

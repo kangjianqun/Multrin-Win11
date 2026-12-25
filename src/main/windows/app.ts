@@ -52,6 +52,7 @@ export class AppWindow extends BrowserWindow {
   private bossTransition: Promise<void>;
   private releaseInProgress = false;
   private closePrepared = false;
+  private visibilityFailed = false;
   private captureDisposers: Array<() => void> = [];
   private registeredShortcuts = new Set<string>();
 
@@ -140,7 +141,8 @@ export class AppWindow extends BrowserWindow {
         Promise.all(hosted.map(window => window.releaseForExit())).then(() => {
           this.closePrepared = true; this.close();
         }).catch(error => {
-          this.releaseInProgress = false; this.showInactive();
+          this.releaseInProgress = false;
+          this.setHostVisibility(true).catch(restoreError => windowRecovery.log(restoreError.message));
           windowRecovery.log(`release failed: ${error.stack}`);
           this.webContents.send('attachment-error', '部分窗口释放失败，已保留恢复记录。请重试退出或从托盘恢复窗口。');
         });
@@ -709,7 +711,7 @@ export class AppWindow extends BrowserWindow {
 
   public setBossHidden(hidden: boolean): Promise<void> {
     if (this.bossTransition) return this.bossTransition;
-    if (this.isDestroyed() || this.isBossHidden === hidden) return Promise.resolve();
+    if (this.isDestroyed() || (this.isBossHidden === hidden && !this.visibilityFailed)) return Promise.resolve();
     const transition = this.changeBossVisibility(hidden);
     this.bossTransition = transition;
     const clear = () => { if (this.bossTransition === transition) this.bossTransition = null; };
@@ -718,6 +720,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   private async changeBossVisibility(hidden: boolean) {
+    this.visibilityFailed = false;
     this.isBossHidden = hidden;
     const wasSwitching = this.isSwitchingContainer;
     this.isSwitchingContainer = true;
@@ -740,9 +743,9 @@ export class AppWindow extends BrowserWindow {
         this.menu.hide();
         await setVisibility([...this.containers], false);
         if (this.isDestroyed()) return;
-        this.hide();
+        await this.setHostVisibility(false);
       } else {
-        this.showInactive();
+        await this.setHostVisibility(true);
         const selected = this.selectedContainer;
         // Windows may restore owned popups together with their owner.
         // Reassert the visibility of every tab before activating the current one.
@@ -755,10 +758,11 @@ export class AppWindow extends BrowserWindow {
       }
       windowRecovery.log(`boss ${hidden ? 'hide' : 'restore'} complete`);
     } catch (error) {
+      this.visibilityFailed = true;
       this.isBossHidden = false;
       windowRecovery.log(`boss transition error: ${error.message}`);
       if (!this.isDestroyed()) {
-        this.showInactive();
+        await this.setHostVisibility(true);
         const selected = this.selectedContainer;
         if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
           try { await selected.setBossVisibility(true); }
@@ -774,6 +778,13 @@ export class AppWindow extends BrowserWindow {
 
   public ownsWindow(id: number) {
     return id === this.getHandle() || this.containers.some(container => container.windows.some(window => window.id === id));
+  }
+
+  public setHostVisibility(visible: boolean) {
+    const addon: any = require('node-window-manager').addon;
+    return windowExecutor.run({ type: 'visibility', visible, entry: {
+      id: this.getHandle(), processId: process.pid, stamp: addon.getProcessStamp(process.pid),
+    } });
   }
 
   public async activateRestoredWindow() {
