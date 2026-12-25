@@ -18,6 +18,7 @@ function fixture(realContainer = false) {
     setOwner() {}
     show() {}
     hide() {}
+    parkForSwitch() {}
     detach() {}
     getTitle() { return 'App'; }
     getMonitor() { return { getScaleFactor: () => 1 }; }
@@ -293,6 +294,23 @@ test('restoring the host re-hides noncurrent tabs and ignores activation during 
   assert.equal(f.app.selectedContainer, selected);
   assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
   assert.equal(f.app.isSwitchingContainer, false);
+});
+test('ordinary switching uses parking while full hiding remains native', () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  const tab = new f.Container(f.app, win, false); let parks = 0, hides = 0;
+  win.parkForSwitch = () => parks++; win.hide = () => hides++;
+  tab.hideWindows('switch'); assert.equal(parks, 1); assert.equal(hides, 0);
+  tab.hideWindows(); assert.equal(hides, 1); assert.equal(parks, 1);
+});
+test('prepare geometry before show and skip resize if bounds already match', () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  const tab = new f.Container(f.app, win, true), calls = [];
+  win.dragged = false;
+  const setBounds = win.setBounds.bind(win);
+  win.setBounds = bounds => { calls.push('resize'); setBounds(bounds); };
+  win.show = () => calls.push('show');
+  tab.showWindows(); assert.deepEqual(calls, ['resize', 'show']);
+  calls.length = 0; tab.showWindows(); assert.deepEqual(calls, ['show']);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }

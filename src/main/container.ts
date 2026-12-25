@@ -101,8 +101,12 @@ export class Container {
             height: row.height,
           };
 
-          window.setBounds(bounds);
-          window.lastBounds = window.getBounds();
+          const current = window.getBounds();
+          if (current.x !== bounds.x || current.y !== bounds.y ||
+              current.width !== bounds.width || current.height !== bounds.height) {
+            window.setBounds(bounds);
+            window.lastBounds = window.getBounds();
+          } else window.lastBounds = current;
         }
       }
     }
@@ -241,16 +245,15 @@ export class Container {
   }
 
   public showWindows() {
-    for (const window of this.windows) {
-      window.show();
-    }
-
+    // Arrange while still parked/hidden so no intermediate size is exposed.
     this.rearrangeWindows();
+    for (const window of this.windows) window.show();
   }
 
-  public hideWindows() {
+  public hideWindows(mode: 'switch' | 'full' = 'full') {
     for (const window of this.windows) {
-      window.hide();
+      if (mode === 'switch') window.parkForSwitch();
+      else window.hide();
     }
   }
 }

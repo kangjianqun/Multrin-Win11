@@ -56,8 +56,18 @@ export class ProcessWindow extends Window {
     if (!this.isWindow()) return;
     this.setOpacity(1);
     this.toggleTransparency(false);
-    super.show();
+    // A normally parked tab is still a visible native window. Reusing it
+    // avoids the native show/restore transition on every tab switch.
+    if (!super.isVisible()) super.show();
     this.bringToTop();
+  }
+
+  public parkForSwitch() {
+    if (!this.isWindow()) return;
+    // Only ordinary tab switching uses transparent parking. Ownership stays
+    // with the visible host; boss-key and explicit hiding use native hide().
+    this.toggleTransparency(true);
+    this.setOpacity(0);
   }
 
   public hide() {

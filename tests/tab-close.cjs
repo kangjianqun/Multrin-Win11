@@ -50,7 +50,7 @@ console.log('PASS repeated close is idempotent and icon object URLs are released
 const { EventEmitter } = require('events');
 const hooks = new EventEmitter(), nativeExports = {};
 class NativeWindow {
-  constructor() { this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
+  constructor() { this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
   getBounds() { return this.bounds; }
   setBounds(value) { this.bounds = { ...this.bounds, ...value }; }
   isWindow() { return true; }
@@ -58,7 +58,8 @@ class NativeWindow {
   setOpacity(value) { this.opacity = value; }
   toggleTransparency() {}
   bringToTop() {}
-  show() { this.nativeVisible = true; }
+  show() { this.showCalls = (this.showCalls || 0) + 1; this.nativeVisible = true; }
+  isVisible() { return this.nativeVisible; }
   hide() { this.nativeVisible = false; }
 }
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/process-window.ts'), 'utf8'), {
@@ -85,3 +86,13 @@ assert.equal(hosted.opacity, 1, 'native hide must not merely set alpha to zero')
 assert.equal(hosted.owner, 123, 'hiding must preserve its Multrin owner');
 hosted.show(); assert.equal(hosted.nativeVisible, true); assert.equal(hosted.owner, 123);
 console.log('PASS native hide/show changes visibility and preserves owner across boss-key cycles');
+
+const nativeShows = hosted.showCalls;
+hosted.parkForSwitch();
+assert.equal(hosted.nativeVisible, true); assert.equal(hosted.opacity, 0);
+assert.equal(hosted.owner, 123);
+hosted.show(); assert.equal(hosted.opacity, 1);
+assert.equal(hosted.showCalls, nativeShows, 'normal switch must not call native ShowWindow again');
+hosted.hide(); assert.equal(hosted.nativeVisible, false);
+hosted.show(); assert.equal(hosted.showCalls, nativeShows + 1);
+console.log('PASS ordinary parked tabs avoid native show transitions; full hide still requires native show');

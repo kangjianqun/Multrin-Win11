@@ -742,7 +742,7 @@ export class AppWindow extends BrowserWindow {
     this.isSwitchingContainer = true;
     this.selectedContainer = container;
     try {
-      if (previous) previous.hideWindows();
+      if (previous) previous.hideWindows('switch');
       container.showWindows();
     } catch (error) {
       this.selectedContainer = previous;
