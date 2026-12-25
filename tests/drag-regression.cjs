@@ -16,6 +16,8 @@ function fixture(realContainer = false) {
     getBounds() { return this.bounds || { x: 100, y: 100, width: 400, height: 300 }; }
     setBounds(bounds) { this.bounds = { ...this.getBounds(), ...bounds }; }
     setOwner() {}
+    attachToHost() {}
+    ensureHostRegistration() {}
     show() {}
     hide() {}
     parkForSwitch() {}
@@ -311,6 +313,59 @@ test('prepare geometry before show and skip resize if bounds already match', () 
   win.show = () => calls.push('show');
   tab.showWindows(); assert.deepEqual(calls, ['resize', 'show']);
   calls.length = 0; tab.showWindows(); assert.deepEqual(calls, ['show']);
+});
+test('background hosted window is never captured as an external window after boss restore', () => {
+  const f = fixture(true);
+  f.app.containers = [10, 20, 30, 40, 50].map(id => new f.Container(f.app, new f.ProcessWindow(id), false));
+  f.app.selectedContainer = f.app.containers[0];
+  f.ipc.emit('toggle-attaching-1', {}, true);
+  for (const id of [20, 30]) {
+    f.app.setBossHidden(true); f.app.setBossHidden(false);
+    f.setActive(id); down(f); f.flush();
+    assert.equal(f.app.draggedWindow, null);
+    up(f); f.flush();
+  }
+  assert.equal(f.app.containers.length, 5);
+  assert.equal(f.sent.filter(x => x[0] === 'add-tab').length, 0);
+});
+test('duplicate HWND cannot publish another tab or change its original layout and owner', () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  const original = new f.Container(f.app, win, false);
+  f.app.containers = [original]; f.app.selectedContainer = original;
+  const rowId = win.rowId, columnId = win.columnId;
+  assert.equal(f.app.prepareContainer(win), original);
+  f.app.addTabWithWindow(new f.ProcessWindow(10));
+  assert.equal(win.rowId, rowId); assert.equal(win.columnId, columnId);
+  assert.equal(f.sent.filter(x => x[0] === 'add-tab').length, 0);
+  const duplicateWindow = new f.ProcessWindow(10);
+  const duplicate = new f.Container(f.app, duplicateWindow);
+  duplicateWindow.setOwner = () => { throw Error('must not reparent'); };
+  duplicate.rearrangeWindows = () => { throw Error('must not resize'); };
+  f.app.attachNewContainer(duplicate, duplicateWindow);
+  f.flush();
+  assert.equal(f.app.containers.length, 1);
+  assert.equal(f.app.selectedContainer, original);
+  assert(f.sent.some(x => x[0] === 'remove-tab' && x[1] === duplicate.id));
+});
+test('boss restore invalidates pending mouse capture and rejects input during restoration', () => {
+  const f = fixture(); f.ipc.emit('toggle-attaching-1', {}, true);
+  f.app.isBossHidden = true;
+  f.app.show = () => { down(f); assert(!f.app.mouseDown); };
+  f.app.setBossHidden(false); f.flush();
+  assert.equal(f.app.draggedWindow, null);
+  down(f); // Queue the delayed capture, then hide/restore before it fires.
+  f.app.setBossHidden(true); f.app.setBossHidden(false); f.flush();
+  assert.equal(f.app.draggedWindow, null);
+});
+test('stale drag candidate referring to another hosted tab cannot create a preview', () => {
+  const f = fixture(true), a = new f.Container(f.app, new f.ProcessWindow(10), false);
+  const b = new f.Container(f.app, new f.ProcessWindow(20), false);
+  f.app.containers = [a, b]; f.app.selectedContainer = a;
+  f.app.attachingEnabled = true; f.app.draggedWindow = new f.ProcessWindow(20);
+  f.app.mouseDragWindow({ x: 100, y: 110, type: 'mousedrag' });
+  assert.equal(f.app.willAttachWindow, false);
+  assert.equal(f.sent.filter(x => x[0] === 'add-tab').length, 0);
+  assert.equal(f.app.containers.length, 2);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }

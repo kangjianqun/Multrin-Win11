@@ -1,0 +1,19 @@
+// Extend the pinned dependency in-place before compiling its existing addon.
+const fs = require('fs');
+const path = require('path');
+
+module.exports = function patchWindowShell(directory) {
+  const file = path.join(directory, 'lib/windows.cc');
+  const marker = '// Multrin window shell policy';
+  let source = fs.readFileSync(file, 'utf8');
+  if (!source.includes(marker)) {
+    const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
+    if (!init.test(source)) throw new Error('Unsupported node-window-manager Windows source');
+    source = source.replace(init, match => `${marker}\n#include "multrin-window-shell.inc"\n\n${match}
+    exports.Set("getWindowShellStyle", Napi::Function::New(env, multrinGetWindowShellStyle));
+    exports.Set("setWindowShellStyle", Napi::Function::New(env, multrinSetWindowShellStyle));`);
+    fs.writeFileSync(file, source);
+  }
+  fs.copyFileSync(path.join(__dirname, '../native/window-shell.inc'),
+    path.join(directory, 'lib/multrin-window-shell.inc'));
+};

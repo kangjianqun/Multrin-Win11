@@ -246,14 +246,14 @@ export class AppWindow extends BrowserWindow {
     });
 
     this.listen(iohook, 'mousedown', ({ x, y, button }: any) => {
-      if (button !== 1 || this.isMinimized() || this.isBossHidden) return;
+      if (button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
       this.mouseDown = true;
       const sequence = ++this.dragSequence;
 
       setTimeout(() => {
-        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed() || this.isBossHidden) return;
+        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed() || this.isBossHidden || this.isSwitchingContainer) return;
         try {
           if (
             x >= this.getBounds().x &&
@@ -269,6 +269,11 @@ export class AppWindow extends BrowserWindow {
           if (!activeWindow || !activeWindow.isWindow()) return;
           const id = activeWindow.id;
           if (id === this.getHandle()) return;
+
+          // Restoring owned windows can temporarily activate a background tab.
+          // It is already hosted, and must never become an external candidate.
+          const hosted = this.findHostedContainer(id);
+          if (hosted && hosted !== this.selectedContainer) return;
 
           if (this.selectedContainer) {
             const win = this.selectedContainer.windows.find((x) => x.id === id);
@@ -419,6 +424,7 @@ export class AppWindow extends BrowserWindow {
               container.removeWindow(window.id);
               continue;
             }
+            window.ensureHostRegistration();
             const title = window.getTitle();
             if (window.lastTitle !== title) {
               this.webContents.send('update-tab-title', { id: container.id, title });
@@ -435,10 +441,16 @@ export class AppWindow extends BrowserWindow {
   public mouseDragWindow(e: any) {
     if (
       !this.isBossHidden &&
+      !this.isSwitchingContainer &&
       !this.isMinimized() &&
       this.draggedWindow &&
       !this.isFocused()
     ) {
+      const hosted = this.findHostedContainer(this.draggedWindow.id);
+      if (hosted && hosted !== this.selectedContainer) {
+        this.cancelPendingAttachment();
+        return;
+      }
       if (this.draggedWindow.getTitle() === app.name) return;
       const winBounds = this.draggedWindow.getBounds();
       const { lastBounds } = this.draggedWindow;
@@ -526,7 +538,15 @@ export class AppWindow extends BrowserWindow {
     }
   }
 
+  private findHostedContainer(windowId: number) {
+    return this.containers.find((container) =>
+      container.windows.some((window) => window.id === windowId),
+    );
+  }
+
   public prepareContainer(window: ProcessWindow, dragged = true) {
+    const hosted = this.findHostedContainer(window.id);
+    if (hosted) return hosted;
     const container = new Container(this, window, dragged);
 
     const title = window.getTitle();
@@ -569,9 +589,19 @@ export class AppWindow extends BrowserWindow {
       throw new Error('Each tab must contain exactly one window');
     }
     if (this.containers.includes(container)) return;
+    // Different ProcessWindow/Container objects may refer to the same HWND.
+    // Reject the duplicate before touching ownership, layout, or selection.
+    if (this.findHostedContainer(win.id)) {
+      this.webContents.send('remove-tab', container.id);
+      this.willAttachWindow = false;
+      return;
+    }
     if (platform() === 'win32') {
-      const handle = this.getNativeWindowHandle().readInt32LE(0);
-      win.setOwner(handle);
+      try { win.attachToHost(); }
+      catch (error) {
+        try { win.detach(true); } catch (cleanupError) { console.error(cleanupError); }
+        throw error;
+      }
     }
 
     if (platform() === 'darwin' && this.containers.length === 0) {
@@ -587,9 +617,7 @@ export class AppWindow extends BrowserWindow {
     } catch (error) {
       this.containers = this.containers.filter((item) => item !== container);
       try {
-        if (platform() === 'win32') win.setOwner(null);
-        win.setBounds(win.initialBounds);
-        win.show();
+        win.detach(true);
       } catch (restoreError) {
         console.error('Cannot restore window:', restoreError);
       }
@@ -668,14 +696,20 @@ export class AppWindow extends BrowserWindow {
     const wasSwitching = this.isSwitchingContainer;
     this.isSwitchingContainer = true;
     try {
+      // Invalidate delayed capture callbacks on both hide and restore.
+      this.resetDragState();
       if (hidden) {
-        this.resetDragState();
         this.menu.hide();
         for (const container of this.containers) {
           try { container.hideWindows(); } catch (error) { console.error(error); }
         }
         this.hide();
       } else {
+        for (const container of this.containers) {
+          for (const window of container.windows) {
+            try { window.ensureHostRegistration(); } catch (error) { console.error(error); }
+          }
+        }
         if (this.isMinimized()) this.restore();
         this.show();
         const selected = this.selectedContainer;

@@ -19,6 +19,7 @@ if (!gyp) throw new Error('Cannot locate node-gyp. Configure npm_config_node_gyp
 const electronVersion = require('electron/package.json').version;
 for (const name of ['extract-file-icon', 'node-window-manager']) {
   const directory = path.resolve(__dirname, '../node_modules', name);
+  if (name === 'node-window-manager') require('./patch-window-shell')(directory);
   console.log('Building native module:', name, 'for Electron', electronVersion);
   const result = spawnSync(process.execPath, [
     gyp, 'rebuild', '--directory=' + directory,
