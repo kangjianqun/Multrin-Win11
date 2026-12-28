@@ -4,7 +4,7 @@ const path = require('path');
 const vm = require('vm');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
 function fixture() {
-  const store = {}, selected = [], events = {};
+  const store = {}, selected = [], events = {}, frames = [];
   const modules = {
     mobx: { observable() {} }, react: { createRef: () => ({ current: null }) },
     gsap: { TweenLite: { to() {} } },
@@ -19,7 +19,7 @@ function fixture() {
   }).outputText;
   vm.runInNewContext(code, { exports, require(name) {
     assert(name in modules, name); return modules[name];
-  }, window: { addEventListener(name, fn) { events[name] = fn; } }, setInterval() {}, setTimeout() {} });
+  }, window: { addEventListener(name, fn) { events[name] = fn; } }, requestAnimationFrame: fn => frames.push(fn), setInterval() {}, setTimeout() {} });
   const tabs = new exports.TabsStore(); store.tabsStore = tabs;
   tabs.containerRef.current = {
     offsetWidth: 500, scrollLeft: 0,
@@ -34,7 +34,7 @@ function fixture() {
     tabs.isDragging = true; tabs.draggedTab = tabs.tabs[0]; tabs.mouseStartX = 10;
     tabs.tabStartX = 0; tabs.lastMouseX = 10;
   }
-  return { tabs, selected, events, start };
+  return { tabs, selected, events, frames, start };
 }
 let f = fixture(); f.start();
 f.events.pointermove({ pageX: 150 });
@@ -57,3 +57,15 @@ assert(f.tabs.tabs[0].left <= 384, 'drag position must stay inside local tab bou
 f.events.pointercancel();
 assert.equal(f.tabs.isDragging, false);
 console.log('PASS pointer capture cancellation and local coordinate limits');
+
+f = fixture(); f.tabs.selectedTabId = 0; f.tabs.tabs.forEach(tab => { tab.isHidden = true; });
+assert.doesNotThrow(() => f.tabs.selectNextTab());
+assert.doesNotThrow(() => f.tabs.selectPreviousTab());
+assert.equal(f.selected.length, 0);
+console.log('PASS stale selection with every tab hidden does not dereference a missing navigation target');
+f = fixture(); f.tabs.updateTabsBounds = () => {};
+const pending = f.tabs.addTab(99, 'App'); pending.getLeft = () => 0; pending.setLeft = () => {};
+assert.doesNotThrow(() => f.frames.shift()());
+const cancelled = f.tabs.addTab(100, 'Closing'); cancelled.isClosing = true;
+assert.doesNotThrow(() => f.frames.shift()());
+console.log('PASS deferred tab layout tolerates an unmounted scrollbar or a tab closed before its first frame');

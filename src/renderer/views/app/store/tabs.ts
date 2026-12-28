@@ -80,7 +80,7 @@ export class TabsStore {
           tab.select();
         }
       } else {
-        this.addTab(options.id, options.title, options.icon);
+        this.addTab(options.id, options.title, options.icon, options.active !== false);
       }
     });
 
@@ -180,15 +180,16 @@ export class TabsStore {
     return this.tabs.find((x) => x.id === id && !x.isClosing);
   }
 
-  public addTab(id: number, title: string, icon: Buffer) {
-    const tab = new Tab(id, title, icon);
+  public addTab(id: number, title: string, icon: Buffer, active = true) {
+    const tab = new Tab(id, title, icon, active);
     this.tabs.push(tab);
 
     requestAnimationFrame(() => {
+      if (tab.isClosing || tab.isHidden) return;
       tab.setLeft(tab.getLeft(), false);
       this.updateTabsBounds(true);
 
-      this.scrollbarRef.current.scrollToEnd(TAB_ANIMATION_DURATION * 1000);
+      if (this.scrollbarRef.current) this.scrollbarRef.current.scrollToEnd(TAB_ANIMATION_DURATION * 1000);
     });
 
     return tab;
@@ -370,7 +371,7 @@ export class TabsStore {
       if (nextTab) {
         nextTab.select();
       } else {
-        this.firstTab.select();
+        if (this.firstTab) this.firstTab.select();
       }
     }
   }
@@ -383,7 +384,7 @@ export class TabsStore {
       if (previousTab) {
         previousTab.select();
       } else {
-        this.lastTab.select();
+        if (this.lastTab) this.lastTab.select();
       }
     }
   }

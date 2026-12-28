@@ -21,23 +21,38 @@ export class BossKeyRecording {
   public begin(sender: any, menu: any) {
     if (this.sender && this.sender !== sender) return { ok: false, error: '另一个窗口正在录制老板键。' };
     if (this.sender) return { ok: true };
+    if ((sender.isDestroyed && sender.isDestroyed()) || (menu.isDestroyed && menu.isDestroyed())) {
+      return { ok: false, error: '设置窗口已关闭，请重新打开后录制。' };
+    }
     this.key.suspend();
     this.sender = sender; this.menu = menu;
-    sender.on('before-input-event', this.input);
-    if (typeof sender.setIgnoreMenuShortcuts === 'function') sender.setIgnoreMenuShortcuts(true);
-    sender.once('destroyed', this.finish);
-    for (const event of ['hide', 'blur', 'closed']) menu.once(event, this.finish);
+    try {
+      sender.on('before-input-event', this.input);
+      sender.once('destroyed', this.finish);
+      for (const event of ['hide', 'blur', 'closed']) menu.once(event, this.finish);
+      if (typeof sender.setIgnoreMenuShortcuts === 'function') sender.setIgnoreMenuShortcuts(true);
+    } catch (error) {
+      this.end();
+      return { ok: false, error: '无法开始按键录制，请重新打开设置窗口。' };
+    }
     return { ok: true };
   }
 
   public end(sender?: any) {
     if (!this.sender) return { ok: true };
     if (sender && sender !== this.sender) return { ok: false, error: '录制窗口不匹配。' };
-    this.sender.removeListener('destroyed', this.finish);
-    this.sender.removeListener('before-input-event', this.input);
-    if (typeof this.sender.setIgnoreMenuShortcuts === 'function') this.sender.setIgnoreMenuShortcuts(false);
-    for (const event of ['hide', 'blur', 'closed']) this.menu.removeListener(event, this.finish);
+    const contents = this.sender, menu = this.menu;
+    // Clear ownership first: destroyed WebContents can throw on native calls.
+    // Recording cleanup must still restore the previously registered key.
     this.sender = null; this.menu = null;
+    contents.removeListener('destroyed', this.finish);
+    contents.removeListener('before-input-event', this.input);
+    for (const event of ['hide', 'blur', 'closed']) menu.removeListener(event, this.finish);
+    try {
+      if ((!contents.isDestroyed || !contents.isDestroyed()) && typeof contents.setIgnoreMenuShortcuts === 'function') {
+        contents.setIgnoreMenuShortcuts(false);
+      }
+    } catch (error) { /* The menu can be destroyed during native cleanup. */ }
     const result = this.key.resume();
     if (!result.ok) this.failed(result.error);
     return result;

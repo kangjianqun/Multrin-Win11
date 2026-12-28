@@ -27,7 +27,7 @@ export const Toolbar = observer(() => {
         <button type="button" style={{ WebkitAppRegion: 'no-drag', flexShrink: 0 }}
           title={store.attachmentError}
           onClick={() => { window.alert(store.attachmentError); store.attachmentError = ''; }}>
-          添加失败 · 查看
+          操作失败 · 查看
         </button>
       )}
       {store.updateInfo.available && (

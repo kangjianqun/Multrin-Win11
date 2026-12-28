@@ -9,12 +9,14 @@ export class WindowExecutor {
     { tail: Promise.resolve() }, { tail: Promise.resolve() },
   ];
   private sequence = 0;
+  private closed = false;
 
   constructor(private script: string, private modulePath: string,
     private allowForeground: (pid: number) => void = () => {},
     private log: (message: string) => void = () => {}) {}
 
   public run(command: any, current: () => boolean = () => true): Promise<any> {
+    if (this.closed) return Promise.reject(new Error('Window executor is closed'));
     for (const file of [this.script, this.modulePath]) {
       if (typeof file !== 'string' || !isAbsolute(file) || !existsSync(file)) {
         this.log(`invalid helper path: ${String(file)}`);
@@ -23,6 +25,7 @@ export class WindowExecutor {
     }
     const lane = this.lanes[Math.floor(Math.abs(command.entry.id) / 4) % this.lanes.length];
     const work = lane.tail.catch(() => {}).then(() => new Promise((resolve, reject) => {
+      if (this.closed) { reject(new Error('Window executor is closed')); return; }
       if (!current()) { resolve(false); return; }
       if (!lane.child || lane.child.exitCode !== null) {
         lane.child = spawn(process.execPath, [this.script, '--serve', this.modulePath], {
@@ -42,32 +45,40 @@ export class WindowExecutor {
       }
       const child = lane.child;
       const id = ++this.sequence;
+      let settled = false;
       const clean = () => {
         clearTimeout(timer); child.removeListener('message', receive);
         child.removeListener('exit', exited); child.removeListener('error', failed);
       };
       const failed = (error: Error) => {
+        if (settled) return;
+        settled = true;
         clean(); this.log(`executor ${command.type} hwnd=${command.entry.id}: ${error.message}`);
         reject(error);
       };
       const exited = () => failed(new Error('Window executor exited'));
       const receive = (reply: any) => {
-        if (reply.id !== id) return;
+        if (!reply || reply.id !== id || settled) return;
+        settled = true;
         clean(); if (reply.error) reject(new Error(reply.error)); else resolve(reply.result);
       };
       const timer = setTimeout(() => {
-        clean(); child.kill(); if (lane.child === child) lane.child = null;
-        reject(new Error('Window executor timed out'));
+        failed(new Error('Window executor timed out'));
+        if (lane.child === child) lane.child = null;
+        child.kill();
       }, 4000);
       child.on('message', receive); child.once('exit', exited); child.once('error', failed);
-      if (command.type === 'activate' && child.pid) this.allowForeground(child.pid);
-      child.send({ id, command }, error => { if (error) failed(error); });
+      try {
+        if (command.type === 'activate' && child.pid) this.allowForeground(child.pid);
+        child.send({ id, command }, error => { if (error) failed(error); });
+      } catch (error) { failed(error); }
     }));
     lane.tail = work;
     return work;
   }
 
   public close() {
+    this.closed = true;
     for (const lane of this.lanes) if (lane.child) { lane.child.kill(); lane.child = null; }
   }
 }

@@ -65,6 +65,7 @@ export const settings = new Settings();
 export const iohook = require('iohook');
 
 app.on('ready', () => {
+  if (!gotTheLock) return;
   iohook.start();
 
   // Create our menu entries so that we can use macOS shortcuts

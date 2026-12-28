@@ -125,11 +125,12 @@ test('missing icon does not prevent creating a tab', () => {
   const f = fixture(); f.failIcon(); const c = f.app.prepareContainer(new f.ProcessWindow(10));
   assert(c); assert(f.sent.some(x => x[0] === 'add-tab'));
 });
-test('unrelated activation does not consume new-window listener', async () => {
-  const f = fixture(); const promise = f.app.createNewWindow('app.exe');
-  f.wm.emit('window-activated', { path: 'other.exe', id: 11 });
-  f.wm.emit('window-activated', { path: 'app.exe', id: 12 });
-  assert.equal((await promise).id, 12); assert.equal(f.wm.listenerCount('window-activated'), 1);
+test('removed new-tab command cannot start another instance of hosted software', () => {
+  const f = fixture();
+  f.wm.createProcess = () => { throw Error('must not launch software'); };
+  assert.equal(f.ipc.listenerCount('new-tab'), 0);
+  f.ipc.emit('new-tab', {});
+  assert.equal(f.app.containers.length, 0);
 });
 test('dragging another app onto tab content creates a separate tab', () => {
   const f = fixture(true);
@@ -170,6 +171,32 @@ test('single-window tabs retain resize and detach behavior', () => {
   tab.dragWindow(win, { x: -100, y: 100, type: 'mouseup' });
   assert.equal(tab.windows.length, 0);
   assert.equal(f.app.containers.length, 0);
+});
+test('async detach retains the native window and tab until release is confirmed', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  const tab = new f.Container(f.app, win, false); f.app.containers = [tab]; f.app.selectedContainer = tab;
+  let finish, detaches = 0;
+  win.detach = () => { detaches++; return new Promise(resolve => { finish = resolve; }); };
+  const pending = tab.removeWindow(win.id);
+  tab.removeWindow(win.id);
+  f.app.selectedContainer = null; f.app.selectContainer(tab);
+  assert.equal(f.app.selectedContainer, null);
+  assert.equal(detaches, 1); assert.equal(tab.windows[0], win); assert.equal(f.app.containers.length, 1);
+  assert(!f.sent.some(item => item[0] === 'remove-tab'));
+  finish(); await pending;
+  assert.equal(tab.windows.length, 0); assert.equal(f.app.containers.length, 0);
+});
+test('failed detach restores the tab without selecting it and permits another release attempt', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  const tab = new f.Container(f.app, win, false); f.app.containers = [tab]; f.app.selectedContainer = tab;
+  win.detach = () => Promise.reject(Error('native release timed out'));
+  await tab.removeWindow(win.id);
+  assert.equal(tab.windows[0], win); assert.equal(f.app.containers[0], tab);
+  const restored = f.sent.find(item => item[0] === 'add-tab');
+  assert(restored && restored[1].active === false);
+  assert(f.sent.some(item => item[0] === 'attachment-error'));
+  win.detach = () => Promise.resolve();
+  await tab.removeWindow(win.id); assert.equal(f.app.containers.length, 0);
 });
 test('closing by tab ID releases only its native window, even when IDs collide', () => {
   const f = fixture(true), first = new f.ProcessWindow(10), other = new f.ProcessWindow(20);
@@ -252,7 +279,7 @@ test('hiding the current tab selects its visible neighbor; all-hidden has no sel
 test('hidden app activation never restores its tab or changes the visible selection', () => {
   const f = fixture(); let hiddenAgain = 0, focused = 0;
   const hidden = { id: 1, windows: [{ id: 10 }], hideWindows() { hiddenAgain++; } };
-  const visible = { id: 2, windows: [{ id: 20, bringToTop() { focused++; } }] };
+  const visible = { id: 2, windows: [{ id: 20, activateForRestore() { focused++; return Promise.resolve(); } }] };
   f.app.containers = [hidden, visible]; f.app.selectedContainer = visible;
   f.app.hiddenContainers.add(1); f.setActive(10);
   f.wm.emit('window-activated', { id: 10 });
@@ -281,6 +308,17 @@ test('boss hide restores only the selected app and preserves individually hidden
   await f.app.setBossHidden(false);
   assert.equal(hostShown, 1); assert.equal(aShown, 1); assert.equal(bShown, 0);
   assert(f.app.hiddenContainers.has(2));
+});
+test('closing the current app while boss-hidden keeps a restorable visible tab without showing it', async () => {
+  const f = fixture(); let shown = 0;
+  const tabs = [1, 2, 3].map(id => ({ id, windows: [{ id: id * 10 }],
+    setBossVisibility(visible) { if (visible) shown++; return Promise.resolve(); } }));
+  f.app.containers = tabs; f.app.selectedContainer = tabs[0]; f.app.hiddenContainers.add(2);
+  await f.app.setBossHidden(true);
+  f.app.removeContainer(tabs[0]);
+  assert.equal(f.app.selectedContainer, tabs[2]); assert.equal(shown, 0);
+  await f.app.setBossHidden(false); assert.equal(shown, 1);
+  assert(f.sent.some(item => item[0] === 'hidden-tabs-state' && item[1].selectedId === 3));
 });
 test('activation while boss-hidden does not reveal the host or any hosted app', () => {
   const f = fixture(); let rehidden = 0;
@@ -341,10 +379,11 @@ test('duplicate HWND cannot publish another tab or change its original layout an
   const f = fixture(true), win = new f.ProcessWindow(10);
   const original = new f.Container(f.app, win, false);
   f.app.containers = [original]; f.app.selectedContainer = original;
-  const rowId = win.rowId, columnId = win.columnId;
+  const bounds = win.getBounds();
   assert.equal(f.app.prepareContainer(win), original);
   f.app.addTabWithWindow(new f.ProcessWindow(10));
-  assert.equal(win.rowId, rowId); assert.equal(win.columnId, columnId);
+  assert.equal(original.windows.length, 1); assert.equal(original.windows[0], win);
+  assert.deepEqual(win.getBounds(), bounds);
   assert.equal(f.sent.filter(x => x[0] === 'add-tab').length, 0);
   const duplicateWindow = new f.ProcessWindow(10);
   const duplicate = new f.Container(f.app, duplicateWindow);

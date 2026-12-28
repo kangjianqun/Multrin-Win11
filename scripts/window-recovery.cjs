@@ -55,7 +55,11 @@ async function execute(command, addon) {
     }
     return result;
   }
-  if (command.type === 'activate') return addon.activateHostedWindow(entry.id);
+  if (command.type === 'activate') {
+    const modal = (command.family || []).slice().reverse().find(item =>
+      item.restoreVisible && valid(item, addon) && addon.isWindowVisible(item.id));
+    return addon.activateHostedWindow(modal ? modal.id : entry.id);
+  }
   const family = [entry, ...(command.family || [])].filter(item => valid(item, addon) &&
     (!command.visible || !item.auxiliary || item.restoreVisible));
   if (command.visible && command.opaque) {

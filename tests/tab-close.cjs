@@ -1,6 +1,6 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
-const timers = [], messages = [], revoked = [];
+const timers = [], messages = [], revoked = [], frames = [];
 const store = { tabsStore: {
   tabs: [], containerWidth: 500, selectedTabId: null,
   resetRearrangeTabsTimer() {}, updateTabsBounds() {}, setTabsLefts() {}, animateProperty() {},
@@ -18,7 +18,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018, experimentalDecorators: true },
 }).outputText, { exports: exportsObject, require: name => {
   assert(name in modules, name); return modules[name];
-}, setTimeout: fn => { timers.push(fn); return fn; },
+}, requestAnimationFrame: fn => frames.push(fn), setTimeout: fn => { timers.push(fn); return fn; },
   URL: { createObjectURL: () => 'blob:icon', revokeObjectURL: value => revoked.push(value) }, Blob: class {} });
 const a = new exportsObject.Tab(1, 'A'), b = new exportsObject.Tab(2, 'B'), c = new exportsObject.Tab(3, 'C');
 store.tabsStore.tabs = [a, b, c]; messages.length = 0;
@@ -45,6 +45,21 @@ assert.equal(timers.length, 2);
 for (const fn of timers) fn();
 assert.deepEqual(revoked, ['blob:icon']); assert.deepEqual(store.tabsStore.tabs, [c]);
 console.log('PASS repeated close is idempotent and icon object URLs are released');
+c.inputVisible = true;
+assert.doesNotThrow(() => frames.shift()());
+let focusedInput = 0;
+c.inputRef.current = { focus() { focusedInput++; }, select() {} };
+c.inputVisible = true; c.isHidden = true; frames.shift()();
+assert.equal(focusedInput, 0);
+c.isHidden = false; c.inputVisible = true; frames.shift()();
+assert.equal(focusedInput, 1); assert.equal(c.inputRef.current.value, 'C');
+console.log('PASS deferred title editing tolerates missing inputs and skips tabs hidden before focus');
+const selectedBeforeRestore = store.tabsStore.selectedTabId;
+messages.length = 0;
+new exportsObject.Tab(99, 'Restored', undefined, false);
+assert.equal(store.tabsStore.selectedTabId, selectedBeforeRestore);
+assert.equal(messages.length, 0);
+console.log('PASS recreating a failed-close tab does not activate it or override the current selection');
 // Window recovery must finish before destroying the host, and delayed drags
 // must not dereference an already destroyed host.
 (async () => {
@@ -154,6 +169,15 @@ const originallyTool = new nativeExports.ProcessWindow(3, { getHandle: () => 123
 originallyTool.attachToHost(); await originallyTool.releaseForExit();
 assert.equal(shellStyle, 0x80, 'original tool windows must remain tool windows after detach');
 console.log('PASS detach preserves originally hidden taskbar styles');
+
+const pendingDetach = new nativeExports.ProcessWindow(7, { getHandle: () => 123 });
+pendingDetach.attachToHost();
+let releasedDetach = false;
+const detached = pendingDetach.detach(false).then(() => { releasedDetach = true; });
+await Promise.resolve(); assert.equal(releasedDetach, false);
+hooks.emit('mouseup'); await detached;
+assert.equal(pendingDetach.owner, null); assert(forgottenWindows.includes(7));
+console.log('PASS native drag-out detach resolves only after mouse release and confirmed window recovery');
 
 await (async () => {
   shellStyle = 0x40000;

@@ -44,6 +44,25 @@ const executor = new exported.WindowExecutor(path.resolve(__dirname, '../scripts
   const reused = await executor.run({ type: 'visibility', entry: { ...entry, stamp: 'reused' }, visible: false });
   assert(reused.gone);
   console.log('PASS executor rejects reused process identities');
+  let focused;
+  const focusAddon = { isWindow: id => id !== 12, initWindow: () => ({ processId: 100 }),
+    getProcessStamp: () => 'stamp', isWindowVisible: id => id !== 8,
+    activateHostedWindow(id) { focused = id; return true; } };
+  await execute({ type: 'activate', entry, family: [
+    { ...entry, id: 8, restoreVisible: true }, { ...entry, id: 12, restoreVisible: true },
+  ] }, focusAddon);
+  assert.equal(focused, 4);
+  await execute({ type: 'activate', entry, family: [{ ...entry, id: 20, restoreVisible: true }] }, focusAddon);
+  assert.equal(focused, 20);
+  console.log('PASS activation falls back to the root after dialogs close or become hidden');
+  const closed = new exported.WindowExecutor(path.resolve(__dirname, '../scripts/window-recovery.cjs'), adapter);
+  const queued = closed.run({ type: 'collect', entry });
+  closed.close();
+  await assert.rejects(queued, /closed/);
+  await assert.rejects(closed.run({ type: 'collect', entry }), /closed/);
+  assert(closed.lanes.every(lane => !lane.child));
+  console.log('PASS closing an executor cancels queued jobs and prevents worker respawn');
+
   const blocked = executor.run({ type: 'visibility', entry: { ...entry, id: 16 }, visible: false });
   const failed = assert.rejects(blocked, /timed out/);
   const staleActivation = executor.run({ type: 'activate', entry: { ...entry, id: 8 } }, () => false);

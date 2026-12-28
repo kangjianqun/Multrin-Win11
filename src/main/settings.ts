@@ -1,116 +1,85 @@
 import { ipcMain } from 'electron';
-
 import { promises } from 'fs';
+import { dirname } from 'path';
 import { EventEmitter } from 'events';
 import { appWindows } from '.';
 import { getPath } from '~/shared/utils/paths';
-import { makeId } from '~/shared/utils/string';
 
 export class Settings extends EventEmitter {
   public object = { dark: false, bossKey: 'Control+L' };
+  private loaded = false;
+  private dirty = false;
+  private saving: Promise<void>;
 
   public get isLoaded() { return this.loaded; }
 
   public setBossKey(key: string) {
     this.object = { ...this.object, bossKey: key };
-    for (const window of appWindows) {
-      window.webContents.send('update-settings', this.object);
-      window.menu.webContents.send('update-settings', this.object);
-    }
-    this.addToQueue();
+    this.broadcast();
+    return this.addToQueue();
   }
 
-  private queue: string[] = [];
-
-  private loaded = false;
+  private broadcast(except?: number) {
+    for (const window of appWindows) {
+      for (const target of [window, window.menu]) {
+        if (!target || target.isDestroyed() || target.webContents.isDestroyed() || target.webContents.id === except) continue;
+        target.webContents.send('update-settings', this.object);
+      }
+    }
+  }
 
   public constructor() {
     super();
-
-    ipcMain.on(
-      'save-settings',
-      (e, { settings }: { settings: string; incognito: boolean }) => {
-        const incoming = JSON.parse(settings);
-        // Boss key updates must go through successful global registration.
-        this.object = { ...this.object, dark: typeof incoming.dark === 'boolean' ? incoming.dark : this.object.dark };
-
-        for (const window of appWindows) {
-          if (window.webContents.id !== e.sender.id) {
-            window.webContents.send('update-settings', this.object);
-            window.menu.webContents.send('update-settings', this.object);
-          }
-        }
-
+    ipcMain.on('save-settings', (e, payload: { settings: string }) => {
+      try {
+        const incoming = JSON.parse(payload.settings);
+        if (!incoming || typeof incoming.dark !== 'boolean') return;
+        // Boss keys must pass global registration before they can be saved.
+        this.object = { ...this.object, dark: incoming.dark };
+        this.broadcast(e.sender.id);
         this.addToQueue();
-      },
-    );
-
-    ipcMain.on('get-settings', e => {
-      if (!this.loaded) {
-        this.once('load', () => {
-          e.returnValue = this.object;
-        });
-      } else {
-        e.returnValue = this.object;
-      }
+      } catch (error) { console.error('Cannot read settings update:', error); }
     });
-
+    ipcMain.on('get-settings', e => {
+      if (!this.loaded) this.once('load', () => { e.returnValue = this.object; });
+      else e.returnValue = this.object;
+    });
     this.load();
   }
 
   private async load() {
     try {
-      const file = await promises.readFile(getPath('settings.json'), 'utf8');
-
-      this.object = {
-        ...this.object,
-        ...JSON.parse(file),
-      };
-
-      this.loaded = true;
-
-      this.emit('load');
-    } catch (e) {
-      this.loaded = true;
-      this.emit('load');
-    }
+      const incoming = JSON.parse(await promises.readFile(getPath('settings.json'), 'utf8'));
+      if (incoming && typeof incoming === 'object') {
+        this.object = {
+          dark: typeof incoming.dark === 'boolean' ? incoming.dark : false,
+          bossKey: typeof incoming.bossKey === 'string' && incoming.bossKey.trim() ? incoming.bossKey : 'Control+L',
+        };
+      }
+    } catch (error) { /* Missing or malformed settings use defaults. */ }
+    finally { this.loaded = true; this.emit('load'); }
   }
 
   private async save() {
     try {
-      await promises.writeFile(
-        getPath('settings.json'),
-        JSON.stringify(this.object),
-      );
-
-      if (this.queue.length >= 3) {
-        for (let i = this.queue.length - 1; i > 0; i--) {
-          this.removeAllListeners(this.queue[i]);
-          this.queue.splice(i, 1);
-        }
-      } else {
-        this.queue.splice(0, 1);
+      // Coalesce pending changes, but always write the latest snapshot after
+      // an in-flight write. A failed write cannot wedge later updates.
+      while (this.dirty) {
+        this.dirty = false;
+        const snapshot = JSON.stringify(this.object);
+        const file = getPath('settings.json');
+        try {
+          await promises.mkdir(dirname(file), { recursive: true });
+          await promises.writeFile(`${file}.tmp`, snapshot);
+          await promises.rename(`${file}.tmp`, file);
+        } catch (error) { console.error('Cannot save settings:', error); }
       }
-
-      if (this.queue[0]) {
-        this.emit(this.queue[0]);
-      }
-    } catch (e) {
-      console.error(e);
-    }
+    } finally { this.saving = null; }
   }
 
-  public async addToQueue() {
-    const id = makeId(32);
-
-    this.queue.push(id);
-
-    if (this.queue.length === 1) {
-      this.save();
-    } else {
-      this.once(id, () => {
-        this.save();
-      });
-    }
+  public addToQueue(): Promise<void> {
+    this.dirty = true;
+    if (!this.saving) this.saving = this.save();
+    return this.saving;
   }
 }

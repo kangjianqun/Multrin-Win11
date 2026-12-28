@@ -39,7 +39,6 @@ export class AppWindow extends BrowserWindow {
   public draggedIn = false;
   public detached = false;
   public willAttachWindow = false;
-  public isMoving = false;
   public isUpdatingContentBounds = false;
 
   public interval: any;
@@ -62,8 +61,6 @@ export class AppWindow extends BrowserWindow {
   private draggedContainer: Container;
   private captureFailure: Error;
   private mouseMoved = false;
-
-  public window: Window;
 
   public constructor() {
     super({
@@ -108,13 +105,8 @@ export class AppWindow extends BrowserWindow {
   public activateWindowCapturing() {
     windowManager.requestAccessibility();
 
-    if (process.platform === 'win32') {
-      this.window = new Window(this.getHandle());
-    }
-
     const updateBounds = () => {
       if (this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
-      this.isMoving = true;
 
       if (platform() === 'darwin') {
         for (const c of this.containers) {
@@ -159,7 +151,9 @@ export class AppWindow extends BrowserWindow {
       // Release ownership synchronously, before destroying the host window.
       for (const container of [...this.containers]) {
         for (const window of [...container.windows]) {
-          if (!this.closePrepared) try { window.detach(true); } catch (error) { console.error(error); }
+          if (!this.closePrepared) try {
+            Promise.resolve(window.detach(true)).catch(error => windowRecovery.log(`detach failed: ${error.message}`));
+          } catch (error) { console.error(error); }
         }
       }
     });
@@ -188,10 +182,6 @@ export class AppWindow extends BrowserWindow {
         items.push({ type: 'separator' }, { label: '全部恢复', click: () => this.restoreAllHidden() });
       } else items.push({ label: '没有隐藏的标签', enabled: false });
       Menu.buildFromTemplate(items).popup({ window: this.menu });
-    });
-
-    this.listen(ipcMain, 'new-tab', () => {
-      this.newTab().catch((error) => this.reportAttachmentError(error));
     });
 
     this.listen(ipcMain, 'detach-window', (e: any, id: number) => {
@@ -256,7 +246,11 @@ export class AppWindow extends BrowserWindow {
         if (this.hiddenContainers.has(container.id)) {
           container.hideWindows();
           if (this.selectedContainer) {
-            for (const hosted of this.selectedContainer.windows) hosted.bringToTop();
+            const selected = this.selectedContainer;
+            for (const hosted of selected.windows) hosted.activateForRestore(() =>
+              !this.isDestroyed() && !this.isClosing && !this.isBossHidden &&
+              this.selectedContainer === selected && !this.hiddenContainers.has(selected.id))
+              .catch(error => windowRecovery.log(`cannot focus selected tab: ${error.message}`));
           } else this.focus();
           return;
         }
@@ -342,7 +336,6 @@ export class AppWindow extends BrowserWindow {
             screen.screenToDipPoint({ x: e.x, y: e.y }) : { x: e.x, y: e.y };
           if (containsPoint(this.getBounds(), point)) this.reportAttachmentError(this.captureFailure);
         }
-        this.isMoving = false;
 
         if (this.isUpdatingContentBounds) {
           setTimeout(() => {
@@ -631,7 +624,9 @@ export class AppWindow extends BrowserWindow {
     if (platform() === 'win32') {
       try { win.attachToHost(); }
       catch (error) {
-        try { win.detach(true); } catch (cleanupError) { console.error(cleanupError); }
+        try {
+          Promise.resolve(win.detach(true)).catch(cleanupError => windowRecovery.log(`attachment rollback failed: ${cleanupError.message}`));
+        } catch (cleanupError) { console.error(cleanupError); }
         throw error;
       }
     }
@@ -649,7 +644,7 @@ export class AppWindow extends BrowserWindow {
     } catch (error) {
       this.containers = this.containers.filter((item) => item !== container);
       try {
-        win.detach(true);
+        Promise.resolve(win.detach(true)).catch(restoreError => windowRecovery.log(`layout rollback failed: ${restoreError.message}`));
       } catch (restoreError) {
         console.error('Cannot restore window:', restoreError);
       }
@@ -663,45 +658,6 @@ export class AppWindow extends BrowserWindow {
     }, 50);
 
     this.controlShortcuts(win.id);
-  }
-
-  public async newTab() {
-    if (this.selectedContainer?.windows?.length === 1) {
-      const window = await this.createNewWindow(
-        this.selectedContainer.windows[0].path,
-      );
-
-      this.addTabWithWindow(window);
-    }
-  }
-
-  public createNewWindow(path: string): Promise<ProcessWindow> {
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timeout);
-        windowManager.removeListener('window-activated', onActivated);
-      };
-      const onActivated = (win: ProcessWindow) => {
-        if (win.path !== path) return;
-        cleanup();
-        try {
-          resolve(new ProcessWindow(win.id, this));
-        } catch (error) {
-          reject(error);
-        }
-      };
-      const timeout = setTimeout(() => {
-        cleanup();
-        reject(new Error('Creating new window timed out'));
-      }, 5000);
-      windowManager.on('window-activated', onActivated);
-      try {
-        windowManager.createProcess(path);
-      } catch (error) {
-        cleanup();
-        reject(error);
-      }
-    });
   }
 
   public addTabWithWindow(win: ProcessWindow) {
@@ -766,8 +722,10 @@ export class AppWindow extends BrowserWindow {
         await setVisibility(this.containers.filter((container) =>
           container !== selected || this.hiddenContainers.has(container.id)), false);
         if (this.isDestroyed()) return;
-        if (selected && this.containers.includes(selected) && !this.hiddenContainers.has(selected.id)) {
-          await selected.setBossVisibility(true);
+        // The selected software may close while native hide requests finish.
+        const current = this.selectedContainer;
+        if (current && this.containers.includes(current) && !this.hiddenContainers.has(current.id)) {
+          await current.setBossVisibility(true);
         }
       }
       windowRecovery.log(`boss ${hidden ? 'hide' : 'restore'} complete`);
@@ -857,7 +815,7 @@ export class AppWindow extends BrowserWindow {
 
   public selectContainer(container: Container) {
     if (visibilityController && visibilityController.busy) return;
-    if (!container || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer || this.isBossHidden) return;
+    if (!container || container.isRemoving || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer || this.isBossHidden) return;
     if (container === this.selectedContainer) return;
 
     const previous = this.selectedContainer;
@@ -878,15 +836,34 @@ export class AppWindow extends BrowserWindow {
     }
   }
 
-  public removeContainer(container: Container) {
-    const wasHidden = this.hiddenContainers.delete(container.id);
-    if (this.selectedContainer === container) {
-      this.selectedContainer = null;
-    }
+  public restoreFailedDetach(container: Container, error: Error) {
+    windowRecovery.log(`detach failed: ${error.stack || error.message}`);
+    if (this.isDestroyed() || !this.containers.includes(container)) return;
+    const window = container.windows[0];
+    this.webContents.send('add-tab', { id: container.id,
+      title: window ? window.lastTitle || '未命名窗口' : '未命名窗口',
+      icon: Buffer.alloc(0), active: false });
+    this.publishHiddenState();
+    this.webContents.send('attachment-error', `释放窗口未完成：${error.message}。标签已保留，可重试关闭或退出。`);
+  }
 
+  public removeContainer(container: Container) {
+    if (!this.containers.includes(container)) return;
+    const wasHidden = this.hiddenContainers.delete(container.id);
+    const wasSelected = this.selectedContainer === container;
+    const index = this.containers.indexOf(container);
+    if (wasSelected) this.selectedContainer = null;
+    this.containers = this.containers.filter((item) => item !== container);
     this.webContents.send('remove-tab', container.id);
-    this.containers = this.containers.filter((x) => x.id !== container.id);
-    if (wasHidden) this.publishHiddenState();
+    // Renderer navigation is intentionally blocked during full hiding. Keep
+    // a valid selection without showing anything if the current app closes.
+    const deferSelection = wasSelected && (this.isBossHidden || this.isSwitchingContainer ||
+      (visibilityController && visibilityController.busy));
+    if (deferSelection) {
+      const visible = this.containers.filter((item) => !this.hiddenContainers.has(item.id));
+      this.selectedContainer = visible.find((item) => this.containers.indexOf(item) >= index) || visible[visible.length - 1];
+    }
+    if (wasHidden || deferSelection) this.publishHiddenState();
 
     if (platform() === 'darwin' && this.containers.length === 0) {
       this.setBounds({ height: this.height } as any);

@@ -58,9 +58,11 @@ export class Tab {
 
     if (toggle) {
       requestAnimationFrame(() => {
-        this.inputRef.current.value = this.title;
-        this.inputRef.current.focus();
-        this.inputRef.current.select();
+        const input = this.inputRef.current;
+        if (!input || !this._inputVisible || this.isClosing || this.isHidden) return;
+        input.value = this.title;
+        input.focus();
+        input.select();
       });
     }
   }
@@ -100,12 +102,12 @@ export class Tab {
     return this.favicon !== '';
   }
 
-  public constructor(id: number, title: string, icon: Buffer) {
+  public constructor(id: number, title: string, icon: Buffer, active = true) {
     this.id = id;
     this.title = title;
     if (icon && icon.length) this.favicon = URL.createObjectURL(new Blob([icon]));
 
-    this.select();
+    if (active) this.select();
   }
 
   public get nextTab() {

@@ -27,9 +27,6 @@ export class ProcessWindow extends Window {
   public dragged = false;
   public resizing = false;
 
-  public rowId: number;
-  public columnId: number;
-
   private initialShellStyle: number;
   private initialOwner = 0;
   private hosted = false;
@@ -80,12 +77,11 @@ export class ProcessWindow extends Window {
     this.setOwner(this.parentWindow.getHandle());
   }
 
-  public detach(mouseup = false) {
-    const handler = () => {
-      if (!this.isWindow()) return;
+  public detach(mouseup = false): Promise<void> {
+    const handler = (): Promise<void> => {
+      if (!this.isWindow()) return Promise.resolve();
       if (this.hosted && this.entry) {
-        this.releaseForExit().catch(error => windowRecovery.log(`detach failed: ${error.message}`));
-        return;
+        return this.releaseForExit();
       }
       // Do not depend on the host still existing when a delayed drag ends.
       if (process.platform === 'win32') {
@@ -104,12 +100,18 @@ export class ProcessWindow extends Window {
         shellAddon.showHostedWindowAsync(this.id, true);
       }
       windowRecovery.forget(this.id);
+      return Promise.resolve();
     };
 
     if (mouseup) {
-      handler();
+      return handler();
     } else {
-      iohook.once('mouseup', handler);
+      return new Promise<void>((resolve, reject) => {
+        iohook.once('mouseup', () => {
+          try { Promise.resolve(handler()).then(() => resolve(), reject); }
+          catch (error) { reject(error); }
+        });
+      });
     }
   }
 
@@ -206,14 +208,9 @@ export class ProcessWindow extends Window {
     if (visible) this.parked = false;
   }
 
-  public focusHandle() {
-    const modal = this.family.filter(member => member.restoreVisible).slice(-1)[0];
-    return modal || this.entry;
-  }
-
   public activateForRestore(current?: () => boolean) {
     if (this.releasing || this.released) return Promise.resolve(false);
-    return windowExecutor.run({ type: 'activate', entry: this.focusHandle() }, current);
+    return windowExecutor.run({ type: 'activate', entry: this.entry, family: this.family }, current);
   }
 
   public releaseForExit() {

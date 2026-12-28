@@ -30,7 +30,11 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
   private container: HTMLDivElement;
   private isScrollingToEnd: boolean = false;
   private scrollTimeout: any;
-  private unmounted: boolean = false;
+  private unmounted = false;
+  private measureFrame: number;
+  private scrollFrame: number;
+  private resizeObserver: any;
+  private mutationObserver: MutationObserver;
 
   public componentDidMount() {
     this.container = this.props.getContainer();
@@ -38,16 +42,34 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('mousemove', this.onMouseMove);
     this.container.addEventListener('wheel', this.onWheel);
+    this.container.addEventListener('scroll', this.scheduleMeasurement);
+    window.addEventListener('resize', this.scheduleMeasurement);
+    const Resize = (window as any).ResizeObserver;
+    if (Resize) {
+      this.resizeObserver = new Resize(this.scheduleMeasurement);
+      this.resizeObserver.observe(this.container);
+    }
+    this.mutationObserver = new MutationObserver(this.scheduleMeasurement);
+    this.mutationObserver.observe(this.container, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['style', 'class'],
+    });
     this.unmounted = false;
 
     this.resizeScrollbar();
   }
 
   public componentWillUnmount() {
+    this.unmounted = true;
+    this.stopScrolling();
+    cancelAnimationFrame(this.measureFrame);
+    if (this.resizeObserver) this.resizeObserver.disconnect();
+    if (this.mutationObserver) this.mutationObserver.disconnect();
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('mousemove', this.onMouseMove);
     this.container.removeEventListener('wheel', this.onWheel);
-    this.unmounted = true;
+    this.container.removeEventListener('scroll', this.scheduleMeasurement);
+    window.removeEventListener('resize', this.scheduleMeasurement);
   }
 
   public shouldComponentUpdate(nextProps: Props, nextState: State) {
@@ -74,23 +96,40 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
     return false;
   }
 
+  public componentDidUpdate(previous: Props) {
+    if (previous.enabled !== this.props.enabled) {
+      if (!this.props.enabled) this.stopScrolling();
+      this.scheduleMeasurement();
+    }
+  }
+
+  private scheduleMeasurement = () => {
+    if (this.unmounted || this.measureFrame !== undefined) return;
+    this.measureFrame = requestAnimationFrame(() => {
+      this.measureFrame = undefined;
+      this.resizeScrollbar();
+    });
+  };
+
   public resizeScrollbar = () => {
-    if (this.props && this.container) {
-      if (this.unmounted) return;
-
-      const { scrollWidth, offsetWidth, scrollLeft } = this.container;
-
-      this.setState(({ thumbWidth }) => {
-        return {
-          thumbLeft: (scrollLeft / scrollWidth) * offsetWidth,
-          thumbWidth: offsetWidth ** 2 / scrollWidth,
-          visible: Math.ceil(thumbWidth) !== Math.ceil(offsetWidth),
-        };
-      });
-
-      requestAnimationFrame(this.resizeScrollbar);
+    if (this.unmounted || !this.container) return;
+    const { scrollWidth, offsetWidth, scrollLeft } = this.container;
+    const width = Math.max(offsetWidth, scrollWidth);
+    const next = {
+      thumbLeft: width > 0 ? Math.max(0, Math.min(scrollLeft, width - offsetWidth)) / width * offsetWidth : 0,
+      thumbWidth: width > 0 ? offsetWidth ** 2 / width : 0,
+      visible: offsetWidth > 0 && scrollWidth > offsetWidth,
+    };
+    if (this.state.thumbLeft !== next.thumbLeft || this.state.thumbWidth !== next.thumbWidth || this.state.visible !== next.visible) {
+      this.setState(next);
     }
   };
+
+  private stopScrolling() {
+    this.isScrollingToEnd = false;
+    clearTimeout(this.scrollTimeout);
+    cancelAnimationFrame(this.scrollFrame);
+  }
 
   public onWheel = (e: any) => {
     if (!this.container) return;
@@ -101,9 +140,10 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
     const delta = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : -deltaY;
     const target = delta / 2;
 
-    this.isScrollingToEnd = false;
+    this.stopScrolling();
 
     this.container.scrollLeft = scrollLeft + target;
+    this.scheduleMeasurement();
   };
 
   public onMouseUp = () => {
@@ -114,16 +154,17 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
   };
 
   public onMouseMove = (e: any) => {
-    if (this.scrollData.dragging && this.container) {
+    if (this.scrollData.dragging && this.container && this.container.offsetWidth > 0) {
       const { startLeft, mouseStartX } = this.scrollData;
       const { offsetWidth, scrollWidth } = this.container;
       this.container.scrollLeft =
         ((startLeft + e.pageX - mouseStartX) / offsetWidth) * scrollWidth;
+      this.scheduleMeasurement();
     }
   };
 
   public onMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    this.isScrollingToEnd = false;
+    this.stopScrolling();
 
     this.scrollData = {
       ...this.scrollData,
@@ -134,12 +175,13 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
   };
 
   public scrollToEnd = (milliseconds: number) => {
-    if (!this.props.enabled) return;
+    if (!this.props.enabled || this.unmounted || !this.container) return;
 
     const frame = () => {
-      if (!this.isScrollingToEnd) return;
+      if (!this.isScrollingToEnd || this.unmounted) return;
       this.container.scrollLeft = this.container.scrollWidth;
-      requestAnimationFrame(frame);
+      this.scheduleMeasurement();
+      this.scrollFrame = requestAnimationFrame(frame);
     };
 
     if (!this.isScrollingToEnd) {
@@ -150,7 +192,7 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
     clearTimeout(this.scrollTimeout);
 
     this.scrollTimeout = setTimeout(() => {
-      this.isScrollingToEnd = false;
+      this.stopScrolling();
     }, milliseconds);
   };
 
