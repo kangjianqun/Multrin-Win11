@@ -74,8 +74,10 @@ export class ProcessWindow extends Window {
     if (!this.entry.stamp) throw new Error('Cannot identify window process');
     windowRecovery.track(this.entry);
     this.hosted = true;
-    this.setOwner(this.parentWindow.getHandle());
+    // The taskbar style refresh may hide/show the incoming window. Finish it
+    // BEFORE assigning Multrin as owner, so it cannot disturb the host group.
     shellAddon.setWindowShellStyle(this.id, HOSTED_SHELL_STYLE);
+    this.setOwner(this.parentWindow.getHandle());
   }
 
   public detach(mouseup = false) {
@@ -118,17 +120,27 @@ export class ProcessWindow extends Window {
       this.setBossVisibility(true).then(() => {
         if (sequence === this.visibilitySequence && !this.releasing && !this.released && !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
             this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this)) {
-          return this.activateForRestore();
+          return this.activateForRestore(() => sequence === this.visibilitySequence && !this.releasing && !this.released &&
+            !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
+            !!this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this));
         }
       }).catch(error => windowRecovery.log(`tab restore failed: ${error.message}`));
       return;
     }
-    this.setOpacity(1);
-    this.toggleTransparency(false);
+    if (this.parked || !this.hosted) {
+      this.setOpacity(1);
+      this.toggleTransparency(false);
+    }
     // A normally parked tab is still a visible native window. Reusing it
     // avoids the native show/restore transition on every tab switch.
     if (!super.isVisible()) super.show();
-    this.bringToTop();
+    if (this.hosted && this.entry) {
+      const sequence = ++this.visibilitySequence;
+      this.activateForRestore(() => sequence === this.visibilitySequence && !this.releasing && !this.released &&
+        !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
+        !!this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this))
+        .catch(error => windowRecovery.log(`tab activation failed: ${error.message}`));
+    } else this.bringToTop();
     this.parked = false;
   }
 
@@ -199,9 +211,9 @@ export class ProcessWindow extends Window {
     return modal || this.entry;
   }
 
-  public activateForRestore() {
+  public activateForRestore(current?: () => boolean) {
     if (this.releasing || this.released) return Promise.resolve(false);
-    return windowExecutor.run({ type: 'activate', entry: this.focusHandle() });
+    return windowExecutor.run({ type: 'activate', entry: this.focusHandle() }, current);
   }
 
   public releaseForExit() {

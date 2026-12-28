@@ -5,7 +5,10 @@ function load(file) {
   const exported = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
-  }).outputText, { exports: exported });
+  }).outputText, { exports: exported, require(name) {
+    if (name === '../shared/utils/record-shortcut') return load('src/shared/utils/record-shortcut.ts');
+    throw Error(name);
+  } });
   return exported;
 }
 const { BossKey } = load('src/main/boss-key.ts');
@@ -52,3 +55,24 @@ assert(!recordShortcut({ ...press, repeat: true }).accelerator);
 assert(recordShortcut({ ...press, code: 'Space', key: ' ' }).error);
 key.dispose();
 console.log('PASS recording handles function keys, physical digits, modifiers, repeat and unsupported keys');
+assert.equal(recordShortcut({ ...press, code: undefined, nativeEvent: { code: 'KeyK' } }).accelerator, 'Control+Alt+K');
+assert.equal(recordShortcut({ ...press, code: undefined, key: 'k' }).accelerator, 'Control+Alt+K');
+console.log('PASS React 16 nativeEvent and legacy Electron key fields are accepted');
+const nativeKey = new BossKey(shortcut, hooks, () => toggles++);
+nativeKey.setAccelerator('Control+L');
+const nativeRecorder = new BossKeyRecording(nativeKey, error => { throw Error(error); });
+const contents = new EventEmitter(), popup = new EventEmitter(), received = [];
+contents.send = (channel, result) => received.push([channel, result]);
+contents.setIgnoreMenuShortcuts = value => { contents.ignore = value; };
+nativeRecorder.begin(contents, popup);
+let prevented = 0;
+contents.emit('before-input-event', { preventDefault() { prevented++; } },
+  { type: 'keyDown', key: 'k', control: true, alt: true, shift: false });
+assert.equal(received[0][1].accelerator, 'Control+Alt+K'); assert.equal(prevented, 1);
+assert(contents.ignore);
+contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'Escape' });
+assert(received[1][1].cancel);
+popup.emit('hide');
+assert.equal(contents.listenerCount('before-input-event'), 0); assert.equal(contents.ignore, false);
+nativeKey.dispose();
+console.log('PASS native input is captured before menu shortcuts and listeners are cleaned up');

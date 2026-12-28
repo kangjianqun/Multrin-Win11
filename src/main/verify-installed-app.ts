@@ -1,5 +1,16 @@
 import { strict as assert } from 'assert';
 import { writeFileSync } from 'fs';
+import { BrowserWindow } from 'electron';
+import { ProcessWindow } from './process-window';
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+async function until(check: () => Promise<boolean>, description: string) {
+  const deadline = Date.now() + 8000;
+  while (!(await check())) {
+    if (Date.now() >= deadline) throw new Error(description);
+    await pause(30);
+  }
+}
 
 // Invoked only by the isolated --verify-window-control diagnostic launch.
 // Uses the REAL bundled index, AppWindow and executor, with no external tabs.
@@ -15,5 +26,56 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
     assert.equal(controller.phase, 'visible');
     observations.push({ cycle, hidden: false });
   }
-  writeFileSync(resultFile, JSON.stringify({ ok: true, observations }));
+  const contents = host.menu.webContents;
+  host.menu.show();
+  await until(() => contents.executeJavaScript(`!!Array.from(document.querySelectorAll('*')).find(e => e.childElementCount === 0 && e.textContent === '老板键设置')`), 'settings menu did not load');
+  const openRecorder = async () => {
+    await contents.executeJavaScript(`Array.from(document.querySelectorAll('*')).find(e => e.childElementCount === 0 && e.textContent === '老板键设置').click()`);
+    await until(() => contents.executeJavaScript(`!!document.querySelector('#window-title[readonly]')`), 'shortcut recorder did not open');
+    await contents.executeJavaScript(`document.querySelector('#window-title').focus()`);
+    host.menu.focus(); contents.focus();
+  };
+  await openRecorder();
+  const modifiers = ['control', 'alt', 'shift'];
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers });
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'K', modifiers });
+  await until(() => contents.executeJavaScript(`document.querySelector('#window-title').value === 'Control+Alt+Shift+K'`), 'real settings UI did not record the letter combination');
+  await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(e => e.textContent === '保存').click()`);
+  await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'recorded shortcut did not save');
+  assert.equal(await contents.executeJavaScript(`require('electron').ipcRenderer.sendSync('get-settings').bossKey`), 'Control+Alt+Shift+K');
+  await openRecorder();
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'Escape did not cancel recording');
+  host.menu.hide();
+
+  let hostHides = 0;
+  const hidden = () => { hostHides++; };
+  host.on('hide', hidden);
+  const probes: any[] = [], attached: ProcessWindow[] = [], containers: any[] = [];
+  try {
+    for (let index = 0; index < 2; index++) {
+      const probe = new BrowserWindow({ show: true, title: `Window probe ${index}`, width: 420, height: 320 });
+      probes.push(probe);
+      const window = new ProcessWindow(Number(probe.getNativeWindowHandle().readBigUInt64LE(0)), host);
+      window.bringToTop = () => { throw new Error('attach/switch must not use legacy topmost activation'); };
+      attached.push(window);
+      const container = host.prepareContainer(window, true);
+      containers.push(container); window.dragged = false;
+      host.attachNewContainer(container, window);
+      await until(async () => host.selectedContainer === container, 'new probe did not become selected');
+      assert(host.isVisible(), 'host disappeared while attaching');
+    }
+    for (let index = 0; index < 6; index++) {
+      host.selectContainer(containers[index % containers.length]);
+      assert(host.isVisible());
+      await pause(50);
+    }
+    assert.equal(hostHides, 0, 'host received hide during attach or tab switching');
+  } finally {
+    for (const window of attached) await window.releaseForExit();
+    for (const probe of probes) probe.destroy();
+    host.removeListener('hide', hidden);
+  }
+  writeFileSync(resultFile, JSON.stringify({ ok: true, observations,
+    recorder: true, attachSwitch: true }));
 }

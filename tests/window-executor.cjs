@@ -46,10 +46,13 @@ const executor = new exported.WindowExecutor(path.resolve(__dirname, '../scripts
   console.log('PASS executor rejects reused process identities');
   const blocked = executor.run({ type: 'visibility', entry: { ...entry, id: 16 }, visible: false });
   const failed = assert.rejects(blocked, /timed out/);
+  const staleActivation = executor.run({ type: 'activate', entry: { ...entry, id: 8 } }, () => false);
   const start = Date.now();
   await executor.run({ type: 'visibility', entry, visible: false });
   assert(Date.now() - start < 3000);
   await failed;
+  assert.equal(await staleActivation, false);
+  console.log('PASS stale queued activation is cancelled before contacting the native worker');
   console.log('PASS a blocked native executor times out without blocking the other queue or the caller');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   executor.close();

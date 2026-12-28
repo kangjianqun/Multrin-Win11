@@ -14,7 +14,7 @@ export class WindowExecutor {
     private allowForeground: (pid: number) => void = () => {},
     private log: (message: string) => void = () => {}) {}
 
-  public run(command: any): Promise<any> {
+  public run(command: any, current: () => boolean = () => true): Promise<any> {
     for (const file of [this.script, this.modulePath]) {
       if (typeof file !== 'string' || !isAbsolute(file) || !existsSync(file)) {
         this.log(`invalid helper path: ${String(file)}`);
@@ -23,6 +23,7 @@ export class WindowExecutor {
     }
     const lane = this.lanes[Math.floor(Math.abs(command.entry.id) / 4) % this.lanes.length];
     const work = lane.tail.catch(() => {}).then(() => new Promise((resolve, reject) => {
+      if (!current()) { resolve(false); return; }
       if (!lane.child || lane.child.exitCode !== null) {
         lane.child = spawn(process.execPath, [this.script, '--serve', this.modulePath], {
           env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

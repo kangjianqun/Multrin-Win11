@@ -60,6 +60,8 @@ export class AppWindow extends BrowserWindow {
   private mouseDown = false;
   private dragSequence = 0;
   private draggedContainer: Container;
+  private captureFailure: Error;
+  private mouseMoved = false;
 
   public window: Window;
 
@@ -197,6 +199,8 @@ export class AppWindow extends BrowserWindow {
       if (!container) return;
       for (const window of [...container.windows]) container.removeWindow(window.id, true);
       this.draggedWindow = null;
+      this.captureFailure = null;
+      this.mouseMoved = false;
     });
 
     this.listen(ipcMain, `menu-toggle-${this.id}`, () => {
@@ -269,6 +273,8 @@ export class AppWindow extends BrowserWindow {
       if (button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
+      this.captureFailure = null;
+      this.mouseMoved = false;
       this.mouseDown = true;
       const sequence = ++this.dragSequence;
 
@@ -286,7 +292,10 @@ export class AppWindow extends BrowserWindow {
           }
 
           const activeWindow = windowManager.getActiveWindow();
-          if (!activeWindow || !activeWindow.isWindow()) return;
+          if (!activeWindow || !activeWindow.isWindow()) {
+            if (this.attachingEnabled) this.captureFailure = new Error('无法读取待添加窗口的信息。窗口可能已更换、关闭或限制访问，请核对游戏与 Multrin 的运行权限。');
+            return;
+          }
           const id = activeWindow.id;
           if (id === this.getHandle()) return;
 
@@ -313,6 +322,7 @@ export class AppWindow extends BrowserWindow {
 
     this.listen(iohook, 'mousedrag', async (e: any) => {
       if (!this.mouseDown) return;
+      this.mouseMoved = true;
       try {
         this.mouseDragWindow(e);
       } catch (error) {
@@ -327,15 +337,12 @@ export class AppWindow extends BrowserWindow {
       ++this.dragSequence;
       try {
         if (this.draggedWindow) this.mouseDragWindow(e);
-        this.isMoving = false;
-
-        if (process.platform === 'win32' && this.isFocused() && this.draggedWindow) {
-          if (this.selectedContainer) {
-            for (const w of this.selectedContainer.windows) {
-              w.bringToTop();
-            }
-          }
+        if (this.captureFailure && this.mouseMoved && !this.willAttachWindow && this.attachingEnabled) {
+          const point = screen && typeof screen.screenToDipPoint === 'function' ?
+            screen.screenToDipPoint({ x: e.x, y: e.y }) : { x: e.x, y: e.y };
+          if (containsPoint(this.getBounds(), point)) this.reportAttachmentError(this.captureFailure);
         }
+        this.isMoving = false;
 
         if (this.isUpdatingContentBounds) {
           setTimeout(() => {
@@ -396,12 +403,16 @@ export class AppWindow extends BrowserWindow {
       this.draggedWindow.resizing = false;
     }
     this.draggedWindow = null;
+    this.captureFailure = null;
+    this.mouseMoved = false;
     this.detached = false;
   }
 
   private reportAttachmentError(error: Error) {
     console.error('Window attachment failed:', error);
-    this.webContents.send('attachment-error', '添加窗口失败，请重试。若反复失败，请检查两个软件是否以相同权限运行。');
+    const detail = error && error.message ? error.message : '未知错误';
+    windowRecovery.log(`attachment failed: ${detail}`);
+    this.webContents.send('attachment-error', `添加窗口失败：${detail}`);
   }
 
   private controlShortcuts(id: number) {
@@ -477,6 +488,8 @@ export class AppWindow extends BrowserWindow {
       const scaleFactor = this.draggedWindow.getMonitor().getScaleFactor();
 
       const realY = Math.floor(e.y / scaleFactor);
+      this.captureFailure = !this.findHostedContainer(this.draggedWindow.id) && realY - winBounds.y > 42 ?
+        new Error('未识别到窗口顶部的拖动区域。当前检测范围为窗口顶部 42 像素，自绘标题栏可能被漏判。') : null;
       // Never mutate the shared iohook event passed to other listeners.
       e = { ...e, y: winBounds.y, x: Math.floor(e.x / scaleFactor) };
 

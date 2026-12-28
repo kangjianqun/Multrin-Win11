@@ -53,13 +53,14 @@ const hooks = new EventEmitter(), nativeExports = {};
 const nativeInstances = new Map(), visibilityTimers = [], visibilityRequests = [], trackedWindows = [], forgottenWindows = [];
 let clock = 0, visibilityResponds = true, collectGate = null, collectionRows = [];
 const workerTrace = [];
+const registrationOperations = [];
 const tickVisibility = () => { clock += 30; visibilityTimers.splice(0).forEach(fn => fn()); };
 class NativeWindow {
   constructor(id) { this.id = id; this.processId = 100 + id; nativeInstances.set(id, this); this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
   getBounds() { return this.bounds; }
   setBounds(value) { this.bounds = { ...this.bounds, ...value }; }
   isWindow() { return true; }
-  setOwner(value) { this.owner = value; }
+  setOwner(value) { registrationOperations.push([this.id, 'owner']); this.owner = value; }
   getOwner() { return { id: this.owner }; }
   getMonitor() { return { getScaleFactor: () => 1 }; }
   setOpacity(value) { this.opacity = value; }
@@ -78,7 +79,7 @@ const shellAddon = {
   getWindowOwner: id => nativeInstances.get(id).owner || 0,
   getWindowBounds: id => nativeInstances.get(id).getBounds(),
   showHostedWindowAsync(id, visible) { visibilityRequests.push([id, visible]); if (visibilityResponds) nativeInstances.get(id).nativeVisible = visible; return true; },
-  setWindowShellStyle(id, value) { if (value !== shellStyle) shellWrites++; shellStyle = value; },
+  setWindowShellStyle(id, value) { registrationOperations.push([id, 'style']); if (value !== shellStyle) shellWrites++; shellStyle = value; },
 };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/process-window.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
@@ -126,7 +127,10 @@ hosted.show(); assert.equal(hosted.showCalls, nativeShows + 1);
 console.log('PASS ordinary parked tabs avoid native show transitions; full hide still requires native show');
 
 const shellWindow = new nativeExports.ProcessWindow(2, { getHandle: () => 123 });
+shellWindow.bringToTop = () => { throw Error('hosted windows must not use topmost pulses'); };
 shellWindow.attachToHost();
+assert.deepEqual(registrationOperations.filter(item => item[0] === 2).map(item => item[1]), ['style', 'owner']);
+console.log('PASS incoming style refresh completes before assigning the host owner');
 assert.equal(shellWindow.owner, 123);
 assert.equal(shellStyle, 0x80, 'hosted apps must not force a separate taskbar entry');
 shellWindow.hide();

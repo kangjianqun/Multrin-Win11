@@ -15,6 +15,18 @@ export const App = observer(() => {
   const [editing, setEditing] = React.useState<false | 'title' | 'boss'>(false);
   const [draft, setDraft] = React.useState('');
   const [error, setError] = React.useState('');
+  const recording = React.useRef(false);
+
+  React.useEffect(() => {
+    const captured = (event: any, result: any) => {
+      if (!recording.current) return;
+      if (result.cancel) { recording.current = false; setEditing(false); }
+      else if (result.error) { setDraft(''); setError(result.error); }
+      else if (result.accelerator) { setDraft(result.accelerator); setError(''); }
+    };
+    ipcRenderer.on('boss-key-recording-result', captured);
+    return () => ipcRenderer.removeListener('boss-key-recording-result', captured);
+  }, []);
 
   React.useEffect(() => {
     const cancel = () => setEditing(false);
@@ -24,12 +36,13 @@ export const App = observer(() => {
 
   React.useEffect(() => {
     if (editing !== 'boss') return;
-    return () => { ipcRenderer.sendSync('end-boss-key-recording'); };
+    return () => { recording.current = false; ipcRenderer.sendSync('end-boss-key-recording'); };
   }, [editing]);
 
   const beginBossEdit = () => {
     const result = ipcRenderer.sendSync('begin-boss-key-recording');
     if (!result || !result.ok) { window.alert(result ? result.error : '无法开始录制，请重试。'); return; }
+    recording.current = true;
     setDraft(''); setError(''); setEditing('boss');
   };
 

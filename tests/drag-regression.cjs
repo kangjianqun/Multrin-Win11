@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/main/windows/app.ts'
 function fixture(realContainer = false) {
   const hooks = new EventEmitter(), ipc = new EventEmitter(), wm = new EventEmitter();
   const sent = [], timers = [], hostEvents = new EventEmitter(), shortcuts = new Map();
-  let active = 10, failIcon = false;
+  let active = 10, failIcon = false, invalidActive = false;
   class NativeWindow {
     constructor(id) { this.id = id; this.path = 'app.exe'; }
     isWindow() { return true; }
@@ -44,7 +44,11 @@ function fixture(realContainer = false) {
     Container = containerExports.Container;
   }
   wm.requestAccessibility = () => {};
-  wm.getActiveWindow = () => new NativeWindow(active);
+  wm.getActiveWindow = () => {
+    const window = new NativeWindow(active);
+    if (invalidActive) window.isWindow = () => false;
+    return window;
+  };
   wm.createProcess = () => {};
   const modules = {
     electron: { BrowserWindow: class {}, app: { name: 'Multrin' }, ipcMain: ipc,
@@ -76,7 +80,8 @@ function fixture(realContainer = false) {
   });
   app.activateWindowCapturing();
   app.setHostVisibility = async visible => { if (visible) app.showInactive(); else app.hide(); };
-  return { app, hooks, ipc, wm, sent, hostEvents, shortcuts, ProcessWindow, Container, setActive: (id) => { active = id; },
+  return { app, hooks, ipc, wm, sent, hostEvents, shortcuts, ProcessWindow, Container,
+    invalidateActive: () => { invalidActive = true; }, setActive: (id) => { active = id; },
     failIcon: () => { failIcon = true; }, flush: () => { const copy = timers.splice(0); copy.forEach(fn => fn()); } };
 }
 const tests = [];
@@ -414,6 +419,37 @@ test('helper failure during hiding and rollback still reports an error and permi
   f.app.setHostVisibility = async visible => { assert(visible); retried++; };
   await f.app.setBossHidden(false);
   assert.equal(retried, 1); assert.equal(f.app.visibilityFailed, false);
+});
+test('an unidentifiable game candidate reports why an actual drop failed instead of silently returning', () => {
+  const f = fixture(); f.invalidateActive(); f.ipc.emit('toggle-attaching-1', {}, true);
+  down(f, 1000, 100); f.flush();
+  f.hooks.emit('mousedrag', { x: 800, y: 100, button: 1 });
+  up(f);
+  assert(f.sent.some(item => item[0] === 'attachment-error' && item[1].includes('无法读取')));
+  assert(!f.sent.some(item => item[0] === 'add-tab'));
+});
+test('an ordinary click on an unidentifiable window never shows a drag failure', () => {
+  const f = fixture(); f.invalidateActive(); f.ipc.emit('toggle-attaching-1', {}, true);
+  down(f); f.flush(); up(f);
+  assert(!f.sent.some(item => item[0] === 'attachment-error'));
+});
+test('custom drag areas below the top 42 pixels report the rejected condition on drop', () => {
+  const f = fixture(); f.ipc.emit('toggle-attaching-1', {}, true);
+  down(f); f.flush();
+  f.hooks.emit('mousedrag', { x: 100, y: 170, button: 1 });
+  f.hooks.emit('mouseup', { x: 100, y: 170, button: 1 });
+  assert(f.sent.some(item => item[0] === 'attachment-error' && item[1].includes('42')));
+});
+test('dropping a new window never raises the previous tab through legacy topmost logic', () => {
+  const f = fixture(true); let raised = 0;
+  const current = new f.ProcessWindow(10);
+  current.bringToTop = () => { raised++; };
+  const container = new f.Container(f.app, current, false);
+  f.app.containers = [container]; f.app.selectedContainer = container;
+  f.app.isFocused = () => true; f.app.draggedWindow = new f.ProcessWindow(20);
+  f.app.mouseDragWindow = () => {};
+  up(f);
+  assert.equal(raised, 0);
 });
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }

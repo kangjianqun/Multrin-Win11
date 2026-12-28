@@ -7,7 +7,7 @@ const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
 const child = spawn(path.resolve(__dirname, '../dist/win-unpacked/Multrin.exe'),
   ['--verify-window-control', `--verify-result=${result}`], { env: environment, stdio: 'inherit' });
-const timer = setTimeout(() => { child.kill(); console.error('Packaged application control check timed out'); process.exitCode = 1; }, 30000);
+const timer = setTimeout(() => { child.kill(); console.error('Packaged application control check timed out'); process.exitCode = 1; }, 60000);
 child.on('error', error => { clearTimeout(timer); console.error(error); process.exitCode = 1; });
 child.on('exit', code => {
   clearTimeout(timer);
@@ -15,7 +15,8 @@ child.on('exit', code => {
     assert.equal(code, 0);
     const checked = JSON.parse(fs.readFileSync(result, 'utf8'));
     assert(checked.ok); assert.equal(checked.observations.length, 6);
-    console.log('Packaged main entry hid and restored its real host in three cycles');
+    assert(checked.recorder); assert(checked.attachSwitch);
+    console.log('Packaged main entry passed visibility cycles, real shortcut UI, attachment and tab switching');
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally { fs.rmdirSync(directory, { recursive: true }); }
 });
