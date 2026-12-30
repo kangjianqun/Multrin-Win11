@@ -1,5 +1,7 @@
 # Multrin 需求与功能清单
 
+待发布源码新增：内容铺满时去掉容器多余的窗口区域，居中时保留必要裁剪；修复标题轮询缓冲区的内存泄漏。[Windows 源码检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52734400516)，新增实际区域、标题和切换验证。未测量真实游戏帧率，不能将源码检查当作残余卡顿已解决；本轮未打包，.20 不含这些改动。
+
 本版 1.3.1-win11.20 已包含：原生主窗口重新激活后的键盘焦点交接、软件光标自主控制、应用激活状态同步，以及减少重复重绘和诊断记录。[Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035)，覆盖真实按键、光标和前后台切换；这些 Win32 检查仍不能替代实际游戏的 DirectX 帧率或独占输入实测。
 
 本版继续保留 .19 已有的功能：当前软件达到最大宽／高后，主窗口相应轴也停止放大；切换标签重新应用上限，最大化也遵守。六点在空窗口和接入后移动整个主窗口；嵌入时保留原客户区坐标计算，处理旧软件输入的固定偏移。[Windows 源码与真实输入检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52721601733)，具体游戏仍需 Win11 实测。这些调整已包含在 1.3.1-win11.19 安装包中，[Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52723285174)。
