@@ -104,7 +104,13 @@ async function execute(command, addon) {
     ['x', 'y', 'width', 'height'].every(key => Math.abs(addon.getWindowBounds(entry.id)[key] - command.bounds[key]) <= 2);
   while (family.some(item => valid(item, addon) && addon.isWindowVisible(item.id) !== command.visible) ||
       (valid(entry, addon) && !layoutReady())) {
-    if (Date.now() >= deadline) throw Error('Window visibility or layout timed out');
+    if (Date.now() >= deadline) {
+      const details = entry.embedding && typeof addon.inspectChildWindow === 'function' ? JSON.stringify({
+        root: addon.inspectChildWindow(entry.id), surface: addon.inspectChildWindow(entry.embedding.surface),
+        host: addon.inspectChildWindow(entry.host), visible: [entry.id, entry.embedding.surface, entry.host].map(id => addon.isWindowVisible(id)),
+      }) : '';
+      throw Error(`Window visibility or layout timed out${details ? `: ${details}` : ''}`);
+    }
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   if (!valid(entry, addon)) return { gone: true };

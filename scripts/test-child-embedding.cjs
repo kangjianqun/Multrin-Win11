@@ -26,6 +26,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--foreign') || process.argv.includes('--host')) {
     const probe = new BrowserWindow({ show: true, width: 420, height: 320, title: 'Child embedding probe' });
     await probe.loadURL('data:text/html,<input autofocus value="keyboard focus probe">');
+    probe.show(); await until(() => addon.isWindowVisible(handle(probe)), 'foreign probe did not finish its initial show');
     probe.focus(); probe.webContents.focus();
     process.on('message', value => {
       if (value.action === 'surface') {
@@ -74,6 +75,8 @@ app.whenReady().then(async () => {
     }, 'embedded child did not fill its native client area');
   };
   try {
+    await host.loadURL('data:text/html,<title>Embedding host probe</title>');
+    host.show(); await until(() => addon.isWindowVisible(hostId), 'host probe did not finish its initial show');
     for (let index = 0; index < 2; index++) {
       const foreign = launch('--foreign'); const info = await message(foreign);
       ++nextToken;
