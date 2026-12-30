@@ -36,6 +36,9 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert.equal(addon.getWindowOwner(entry.embedding.surface), host.getHandle());
     assert.equal(addon.getWindowOwner(window.id), entry.embedding.surface);
     assert.notEqual(entry.embedding.surface, viewHandle);
+    const expected: string = roots.find((root: any) => root.id === window.id).originalDpi;
+    assert.equal(addon.inspectChildWindow(window.id).dpiMode, expected);
+    assert.equal(addon.inspectChildWindow(entry.embedding.surface).dpiMode, expected);
   }
   const verifyLayout = async () => until(() => {
     const { contentBounds: area, dpi } = host.isolatedHost.state;
@@ -46,7 +49,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       const surface = addon.inspectChildWindow(entry.embedding.surface), child = addon.inspectChildWindow(window.id);
       return surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
         surface.height === area.height-top && child.x === surface.x && child.y === surface.y &&
-        child.width === surface.clientWidth && child.height === surface.clientHeight;
+        child.width === surface.width && child.height === surface.height;
     });
   }, 'native view or software geometry did not match the host client area');
   host.setBounds({ x:120, y:140, width:950, height:720 });

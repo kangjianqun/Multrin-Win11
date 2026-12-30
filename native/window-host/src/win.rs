@@ -5,7 +5,9 @@ use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_INVALID_P
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
     UI::{HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,
-        SetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}, WindowsAndMessaging::*}};
+        SetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        SetThreadDpiHostingBehavior, GetWindowDpiHostingBehavior, AreDpiAwarenessContextsEqual,
+        DPI_HOSTING_BEHAVIOR_MIXED, DPI_HOSTING_BEHAVIOR_INVALID}, WindowsAndMessaging::*}};
 use std::os::windows::process::CommandExt;
 
 const WAKE: u32 = WM_APP + 91;
@@ -16,6 +18,22 @@ const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
 const WRITER_TAG: &str = "Multrin.Surface.Writer.v1";
 thread_local! { static HOST: RefCell<Option<Host>> = const { RefCell::new(None) }; }
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
+struct DpiScope(HANDLE);
+impl DpiScope {
+    unsafe fn window(window: HWND) -> Result<Self, &'static str> {
+        let previous=SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+        if previous.is_null(){Err("dpi-context-unavailable")}else{Ok(Self(previous))}
+    }
+}
+impl Drop for DpiScope { fn drop(&mut self) { unsafe { SetThreadDpiAwarenessContext(self.0); } } }
+struct HostingScope(i32);
+impl HostingScope {
+    unsafe fn mixed() -> Result<Self, &'static str> {
+        let previous=SetThreadDpiHostingBehavior(DPI_HOSTING_BEHAVIOR_MIXED);
+        if previous==DPI_HOSTING_BEHAVIOR_INVALID{Err("mixed-dpi-hosting-unavailable")}else{Ok(Self(previous))}
+    }
+}
+impl Drop for HostingScope { fn drop(&mut self) { unsafe { SetThreadDpiHostingBehavior(self.0); } } }
 fn hwnd(s: &str) -> Result<HWND, &'static str> {
     let value = s.parse::<usize>().map_err(|_| "invalid-handle")?;
     if value == 0 { return Err("invalid-handle"); } Ok(value as HWND)
@@ -92,9 +110,11 @@ impl Host {
         wc.hInstance = GetModuleHandleW(null()); wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
         wc.hbrBackground = (COLOR_WINDOW as usize + 1) as _;
         RegisterClassW(&wc);
+        let hosting=match HostingScope::mixed(){Ok(scope)=>scope,Err(error)=>{CloseHandle(process);return Err(error);}};
         let window = CreateWindowExW(WS_EX_APPWINDOW, class.as_ptr(), wide(&title).as_ptr(),
             (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
             bounds.x, bounds.y, bounds.width.max(200), bounds.height.max(100), null_mut(), null_mut(), wc.hInstance, null());
+        drop(hosting);
         if window.is_null() { CloseHandle(process); return Err("create-host-failed"); }
         if SetPropW(window, wide(HOST_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(window); CloseHandle(process); return Err("host-tag-failed"); }
         SetTimer(window, 1, 100, None);
@@ -135,7 +155,14 @@ impl Host {
             position(surface.window,self.window,0,top,rect.right.max(1),(rect.bottom-top).max(1),0);
             // Resize requests for the foreign root are posted, never activated.
             let child = GetWindow(surface.window, GW_CHILD);
-            if !child.is_null() { position(child,surface.window,0,0,rect.right.max(1),(rect.bottom-top).max(1),SWP_ASYNCWINDOWPOS); }
+            if !child.is_null() {
+                // A legacy surface is bitmap-scaled by Windows. Its child
+                // needs the surface's logical units, not the root's pixels.
+                if let Ok(_scope)=DpiScope::window(surface.window) {
+                    let mut client:RECT=zeroed();GetClientRect(surface.window,&mut client);
+                    position(child,surface.window,0,0,client.right.max(1),client.bottom.max(1),SWP_ASYNCWINDOWPOS);
+                }
+            }
         }
     }
     unsafe fn sealed(&self) -> bool { self.disconnected }
@@ -190,9 +217,16 @@ impl Host {
             }
             Command::CreateSurface { token, root, toolbar } => {
                 if self.sealed() || token == 0 || toolbar > 200 || !valid(&root) || self.surfaces.len() >= 128 { return Err("invalid-surface"); }
+                if GetWindowDpiHostingBehavior(self.window)!=DPI_HOSTING_BEHAVIOR_MIXED{return Err("mixed-dpi-hosting-unavailable");}
+                let root_window=hwnd(&root.id)?;
+                let scope=DpiScope::window(root_window)?;
                 let surface = CreateWindowExW(WS_EX_NOPARENTNOTIFY, wide("STATIC").as_ptr(), wide("Multrin tab").as_ptr(),
                     WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, self.window, null_mut(), GetModuleHandleW(null()), null());
+                drop(scope);
                 if surface.is_null() { return Err("create-surface-failed"); }
+                if AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(root_window),GetWindowDpiAwarenessContext(surface))==0 {
+                    DestroyWindow(surface);return Err("surface-dpi-mismatch");
+                }
                 if SetPropW(surface, wide(SURFACE_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(surface); return Err("surface-tag-failed"); }
                 self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar}); self.layout();
                 Ok(json!({"surface":(surface as usize).to_string()}))

@@ -10,6 +10,8 @@ const packaged = process.argv.includes('--packaged');
 const project = path.resolve(__dirname, '..');
 const executable = packaged ? path.join(project, 'dist/win-unpacked/Multrin.exe') : process.execPath;
 const entryArguments = packaged ? [] : [project];
+const dpiPair = process.argv.find(value => value.startsWith('--dpi-pair='))?.slice('--dpi-pair='.length).split(',');
+const nativeProbe = path.join(project, 'native/window-host/target/release/multrin-dpi-probe.exe');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-isolated-host-'));
 const resultFile = path.join(directory,'result.json');
 let nativeHost;
@@ -21,6 +23,11 @@ const ended = child => child.exitCode !== null || child.signalCode !== null;
 app.whenReady().then(async()=>{
   let code=0;
   try {
+    if (dpiPair) {
+      assert.equal(dpiPair.length, 2);
+      assert(dpiPair.every(mode => ['unaware', 'system', 'per-monitor', 'per-monitor-v2', 'unaware-gdi'].includes(mode)));
+      assert(fs.existsSync(nativeProbe), 'native DPI probe is missing');
+    }
     assert(fs.existsSync(executable), 'application executable is missing');
     if (packaged) {
       for (const file of ['multrin-window-host.exe', 'window-recovery.cjs', 'tray.ico']) {
@@ -29,14 +36,25 @@ app.whenReady().then(async()=>{
     }
     const roots=[];
     for(let index=0;index<2;index++) {
-      const child=spawn(process.execPath,[path.join(__dirname,'test-child-embedding.cjs'),'--foreign',`--probe-profile=${path.join(directory,`profile-${index}`)}`],
-        {env:environment,stdio:['ignore','ignore','inherit','ipc'],windowsHide:true});
+      const child=dpiPair ? spawn(nativeProbe,[dpiPair[index]],{env:environment,stdio:['pipe','pipe','inherit'],windowsHide:true}) :
+        spawn(process.execPath,[path.join(__dirname,'test-child-embedding.cjs'),'--foreign',`--probe-profile=${path.join(directory,`profile-${index}`)}`],
+          {env:environment,stdio:['ignore','ignore','inherit','ipc'],windowsHide:true});
+      if (dpiPair) {
+        let buffer='';child.stdout.setEncoding('utf8');
+        child.stdout.on('data',chunk=>{buffer+=chunk;let end;
+          while((end=buffer.indexOf('\n'))!==-1){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);child.emit('message',JSON.parse(line));}
+        });
+        child.send=value=>child.stdin.write(JSON.stringify(value)+'\n');
+      }
       children.push(child);
       const info=await new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>reject(Error('foreign root did not start')),15000);
         child.once('message',value=>{clearTimeout(timer);resolve(value);});child.once('error',reject);
       });
-      roots.push({id:info.handle,processId:info.processId,stamp:addon.getProcessStamp(info.processId)});
+      const originalDpi=addon.inspectChildWindow(info.handle).dpiMode;
+      if (dpiPair) assert.equal(originalDpi,dpiPair[index]);
+      roots.push({id:info.handle,processId:info.processId,stamp:addon.getProcessStamp(info.processId),
+        originalDpi,sentinel:info.sentinel,processAwareness:info.processAwareness});
     }
     for(const normalClose of [false,true]) {
     fs.rmSync(resultFile,{force:true});
@@ -50,6 +68,10 @@ app.whenReady().then(async()=>{
     assert.equal(result.version, require('../package.json').version, 'verification launched the wrong application version');
     nativeHost=result.host;
     assert.notEqual(nativeHost.process_id,ui.pid);
+    for (const root of roots) {
+      assert.equal(addon.inspectChildWindow(root.id).dpiMode,root.originalDpi,'software DPI changed during attachment');
+      if(root.sentinel)assert.equal(addon.inspectChildWindow(root.sentinel).dpiMode,root.originalDpi,'unmanaged window DPI changed');
+    }
     for(const entry of normalClose?[]:result.entries) {
       assert(addon.isWindow(entry.id));assert.equal(addon.getChildWindowToken(entry.id),entry.embedding.token);
     }
@@ -62,6 +84,8 @@ app.whenReady().then(async()=>{
         children[0].send({action:'create-dialog'});
       });
       assert(addon.isWindow(dialog.handle));
+      assert.equal(addon.inspectChildWindow(dialog.handle).dpiMode,roots[0].originalDpi);
+      if(dpiPair)assert.equal(dialog.processAwareness,roots[0].processAwareness,'software process DPI was reset');
       ui.kill();
     }
     await until(()=>ended(ui),'Electron process did not terminate');
@@ -74,6 +98,9 @@ app.whenReady().then(async()=>{
       const state=addon.inspectChildWindow(entry.id);
       assert.equal((state.style|0x10000000)>>>0,(entry.embedding.style|0x10000000)>>>0);
       assert.equal(state.exStyle,entry.embedding.exStyle);
+      const root=roots.find(root=>root.id===entry.id);
+      assert.equal(state.dpiMode,root.originalDpi,'software DPI changed after release');
+      if(root.sentinel)assert.equal(addon.inspectChildWindow(root.sentinel).dpiMode,root.originalDpi);
     }
     await until(()=>!addon.isWindow(Number(nativeHost.id)),'native host did not close after software release');
     if(dialog) {
@@ -83,6 +110,7 @@ app.whenReady().then(async()=>{
     console.log(normalClose?'NORMAL EXIT: software detached and native surfaces destroyed before UI and host shutdown':
       'ACTUAL ELECTRON TERMINATION: both original software HWNDs and a newly owned dialog survived; ownership and visibility restored before native host exit');
     }
+    if(dpiPair)console.log(`Mixed DPI hosting passed ${dpiPair.join(' + ')} without resetting software or unmanaged windows`);
   } catch(error) { code=1;console.error(error); }
   finally {
     // Only disposable probe processes are ended, never user software.

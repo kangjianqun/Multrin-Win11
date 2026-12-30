@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate mixed DPI hosting (no installer)
 
 on:
+  push:
+    branches: ['codex/mixed-dpi-check-1798609576092']
   workflow_dispatch:
     inputs:
       installer:
@@ -98,6 +100,12 @@ jobs:
       - name: Check independent hosting after actual Electron termination
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs
 
+      - name: Check mixed DPI hosting without changing software awareness
+        run: |
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=unaware,system
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=per-monitor,unaware-gdi
+
       - name: Build Windows x64 installer
         if: inputs.installer
         run: npm run package-win-local
@@ -112,7 +120,10 @@ jobs:
 
       - name: Check packaged isolated host resources and actual recovery
         if: inputs.installer
-        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged
+        run: |
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --dpi-pair=unaware,system
 
       - name: Upload Windows downloads
         if: inputs.installer

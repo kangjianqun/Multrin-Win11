@@ -1,5 +1,5 @@
-// Real cross-process child hosting. Surface creation/destruction runs on the
-// Electron GUI thread; all operations on the foreign HWND run in a worker.
+// Real cross-process child hosting. Production surfaces belong to the native
+// host; all operations on the foreign HWND run in an independent worker.
 // No injection, subclassing of foreign windows, or permanent AttachThreadInput.
 static const wchar_t* multrinChildTag = L"Multrin.Child.Session.v1";
 static const wchar_t* multrinSurfaceTag = L"Multrin.Surface.Session.v1";
@@ -25,11 +25,11 @@ struct MultrinDpiScope {
     using Context = HANDLE(WINAPI*)(HWND);
     using Set = HANDLE(WINAPI*)(HANDLE);
     Set set = NULL; HANDLE previous = NULL;
-    explicit MultrinDpiScope(HWND hwnd) {
+    explicit MultrinDpiScope(HWND hwnd, bool physical = false) {
         auto user = GetModuleHandleW(L"user32.dll");
         auto context = reinterpret_cast<Context>(GetProcAddress(user, "GetWindowDpiAwarenessContext"));
         set = reinterpret_cast<Set>(GetProcAddress(user, "SetThreadDpiAwarenessContext"));
-        if (set && context) previous = set(context(hwnd));
+        if (set && context) previous = set(physical ? reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)) : context(hwnd));
     }
     ~MultrinDpiScope() { if (set && previous) set(previous); }
 };
@@ -48,6 +48,30 @@ static bool multrinSameDpi(HWND window, HWND host) {
     auto context = reinterpret_cast<Context>(GetProcAddress(user, "GetWindowDpiAwarenessContext"));
     auto equal = reinterpret_cast<Equal>(GetProcAddress(user, "AreDpiAwarenessContextsEqual"));
     return context && equal && equal(context(window), context(host));
+}
+static const char* multrinDpiName(HWND window) {
+    using Context = HANDLE(WINAPI*)(HWND);
+    using Equal = BOOL(WINAPI*)(HANDLE, HANDLE);
+    auto user = GetModuleHandleW(L"user32.dll");
+    auto context = reinterpret_cast<Context>(GetProcAddress(user, "GetWindowDpiAwarenessContext"));
+    auto equal = reinterpret_cast<Equal>(GetProcAddress(user, "AreDpiAwarenessContextsEqual"));
+    if (!context || !equal) return "unknown";
+    auto actual = context(window);
+    const char* names[] = { "unaware", "system", "per-monitor", "per-monitor-v2", "unaware-gdi" };
+    for (int value = 1; value <= 5; value++)
+        if (equal(actual, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-value)))) return names[value - 1];
+    return "unknown";
+}
+static bool multrinCanHostDpi(HWND window, HWND host) {
+    if (multrinSameDpi(window, host)) return true;
+    using Behavior = int(WINAPI*)(HWND);
+    auto behavior = reinterpret_cast<Behavior>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowDpiHostingBehavior"));
+    const std::string hostMode = multrinDpiName(host);
+    // A per-monitor MIXED root may CREATE a surface in the target's context.
+    // Actual SetParent still requires exact DPI equality with that surface.
+    return behavior && behavior(host) == 1 &&
+        (hostMode == "per-monitor" || hostMode == "per-monitor-v2") &&
+        std::string(multrinDpiName(window)) != "unknown";
 }
 static bool multrinLong(HWND hwnd, int index, LONG_PTR value) {
     auto matches = [&]() {
@@ -82,8 +106,10 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
     if (!IsWindow(hwnd) || !IsWindow(host) || hwnd == host || pid == GetCurrentProcessId() || (style & WS_CHILD)) {
         multrinChildError(env, "只能嵌入其他程序的独立顶层窗口"); return result;
     }
-    if (!multrinSameDpi(hwnd, host)) {
-        multrinChildError(env, "此软件的 DPI 模式与 Multrin 不兼容。请关闭“真实子窗口嵌入”并重启 Multrin，使用兼容模式。"); return result;
+    if (!multrinCanHostDpi(hwnd, host)) {
+        const std::string message = std::string("DPI 模式不匹配：目标软件=") + multrinDpiName(hwnd) +
+            "，承载窗口=" + multrinDpiName(host) + "。请关闭“真实子窗口嵌入”并重启 Multrin，使用兼容模式。";
+        multrinChildError(env, message.c_str()); return result;
     }
     if (GetPropW(hwnd, multrinChildTag)) {
         multrinChildError(env, "窗口仍有未完成的嵌入记录，请先恢复或移出原标签"); return result;
@@ -185,12 +211,12 @@ Napi::Boolean multrinAttachChild(const Napi::CallbackInfo& info) {
     auto embedding = entry.Get("embedding").As<Napi::Object>();
     HWND hwnd = multrinHwnd(entry.Get("id")), host = multrinHwnd(entry.Get("host"));
     HWND surface = multrinHwnd(embedding.Get("surface"));
-    MultrinDpiScope dpiScope(host);
+    MultrinDpiScope dpiScope(surface);
     MultrinSurfaceLease lease(surface);
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
     LONG_PTR original = embedding.Get("style").As<Napi::Number>().Uint32Value();
     if (!lease.acquired || !IsWindow(hwnd) || !multrinSurface(surface, token) || GetParent(surface) != host ||
-        !multrinSameDpi(hwnd, host) || GetPropW(hwnd, multrinChildTag) ||
+        !multrinSameDpi(hwnd, surface) || GetPropW(hwnd, multrinChildTag) ||
         static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)) != static_cast<DWORD>(original) ||
         GetWindow(hwnd, GW_OWNER) != multrinHwnd(entry.Get("owner"))) {
         return Napi::Boolean::New(env, false);
@@ -215,7 +241,8 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
     auto env = info.Env(); auto entry = info[0].As<Napi::Object>();
     auto embedding = entry.Get("embedding").As<Napi::Object>();
     HWND hwnd = multrinHwnd(entry.Get("id")), surface = multrinHwnd(embedding.Get("surface"));
-    MultrinDpiScope dpiScope(hwnd);
+    // The saved desktop rectangle is physical even for an unaware app.
+    MultrinDpiScope dpiScope(hwnd, true);
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
     auto currentToken = reinterpret_cast<ULONG_PTR>(GetPropW(hwnd, multrinChildTag));
     auto failed = [&](const char* stage) {
@@ -270,7 +297,7 @@ Napi::Boolean multrinFinishChildRelease(const Napi::CallbackInfo& info) {
 
 Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     auto env = info.Env(); auto result = Napi::Object::New(env);
-    HWND hwnd = multrinHwnd(info[0]); MultrinDpiScope dpiScope(hwnd);
+    HWND hwnd = multrinHwnd(info[0]); MultrinDpiScope dpiScope(hwnd, true);
     RECT bounds{}, client{}; GetWindowRect(hwnd, &bounds); GetClientRect(hwnd, &client);
     result.Set("style", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE))));
     result.Set("exStyle", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE))));
@@ -279,6 +306,7 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     result.Set("width", Napi::Number::New(env, bounds.right - bounds.left));
     result.Set("height", Napi::Number::New(env, bounds.bottom - bounds.top));
     result.Set("clientWidth", Napi::Number::New(env, client.right)); result.Set("clientHeight", Napi::Number::New(env, client.bottom));
+    result.Set("dpiMode", Napi::String::New(env, multrinDpiName(hwnd)));
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);
     result.Set("focused", Napi::Boolean::New(env, gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)));
