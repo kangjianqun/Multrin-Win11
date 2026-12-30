@@ -1,8 +1,6 @@
-name: Validate window dragging and game sizing
+name: Build Windows installer
 
 on:
-  push:
-    branches: ['codex/drag-input-check-20261222']
   workflow_dispatch:
     inputs:
       installer:
