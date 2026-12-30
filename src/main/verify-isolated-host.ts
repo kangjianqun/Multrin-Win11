@@ -6,9 +6,9 @@ import { settings } from '.';
 import { NativeHost } from './native-host';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-async function until(check: () => boolean, description: string) {
+async function until(check: () => boolean|Promise<boolean>, description: string) {
   const deadline = Date.now()+10000;
-  while (!check()) { if (Date.now()>=deadline) throw new Error(description); await pause(30); }
+  while (!await check()) { if (Date.now()>=deadline) throw new Error(description); await pause(30); }
 }
 
 // Disposable roots are siblings of this process. The supervisor will kill
@@ -124,10 +124,17 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     if(!host.isMaximized())assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
     const view=addon.inspectChildWindow(viewHandle);
     assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
-    const point=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect();return{x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio};})()`);
-    const captionX=Math.round(contentBounds.x+point.x),captionY=Math.round(contentBounds.y+point.y);
+    let point:any,captionX:number,captionY:number;
     try {
-      await until(()=>addon.hostedFrameHit(host.getHandle(),captionX,captionY)===2,'native root did not receive the registered six-dot caption');
+      await until(async()=>{
+        point=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect(),s=devicePixelRatio;return{x:(r.x+r.width/2)*s,y:(r.y+r.height/2)*s,width:innerWidth*s,height:innerHeight*s};})()`);
+        const area=host.isolatedHost.state.contentBounds;
+        // The HWND can resize before Chromium commits its new layout. Never
+        // keep polling a caption point sampled from the PREVIOUS viewport.
+        if(Math.abs(point.width-area.width)>2||Math.abs(point.height-area.height)>2)return false;
+        captionX=Math.round(area.x+point.x);captionY=Math.round(area.y+point.y);
+        return addon.hostedFrameHit(host.getHandle(),captionX,captionY)===2;
+      },'native root did not receive the registered six-dot caption');
     } catch(error) {
       console.error('Native caption registration failure',JSON.stringify({point,captionX,captionY,bounds,contentBounds,
         root:addon.inspectChildWindow(host.getHandle()),view:addon.inspectChildWindow(viewHandle),
