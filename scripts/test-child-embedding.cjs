@@ -156,7 +156,7 @@ app.whenReady().then(async () => {
   finally {
     // These are isolated disposable probe processes, never user applications.
     await Promise.all(children.map(child => new Promise(resolve => {
-      if (child.exitCode !== null) return resolve();
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
       child.once('exit', resolve); child.kill();
     })));
     host.destroy(); fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
