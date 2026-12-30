@@ -36,8 +36,17 @@ static bool multrinSameDpi(HWND window, HWND host) {
     return context && equal && equal(context(window), context(host));
 }
 static bool multrinLong(HWND hwnd, int index, LONG_PTR value) {
+    auto matches = [&]() {
+        LONG_PTR current = GetWindowLongPtrW(hwnd, index);
+        return (index == GWL_STYLE || index == GWL_EXSTYLE) ?
+            static_cast<DWORD>(current) == static_cast<DWORD>(value) : current == value;
+    };
+    if (matches()) return true;
     SetLastError(0);
-    return SetWindowLongPtrW(hwnd, index, value) != 0 || GetLastError() == 0;
+    SetWindowLongPtrW(hwnd, index, value);
+    // A zero previous value is ambiguous. Confirm the actual property,
+    // including idempotent owner=0, instead of trusting a stale last error.
+    return IsWindow(hwnd) && matches();
 }
 static bool multrinParent(HWND hwnd, HWND parent) {
     SetLastError(0);
@@ -178,7 +187,8 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
     auto currentToken = reinterpret_cast<ULONG_PTR>(GetPropW(hwnd, multrinChildTag));
     auto failed = [&](const char* stage) {
-        Napi::Error::New(env, std::string("Child release ") + stage + "; error=" + std::to_string(GetLastError()) +
+        DWORD error = GetLastError();
+        Napi::Error::New(env, std::string("Child release ") + stage + "; error=" + std::to_string(error) +
             "; parent=" + std::to_string(reinterpret_cast<intptr_t>(GetParent(hwnd))) +
             "; owner=" + std::to_string(reinterpret_cast<intptr_t>(GetWindow(hwnd, GW_OWNER))) +
             "; style=" + std::to_string(static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE))) +
@@ -196,11 +206,13 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
         return Napi::Boolean::New(env, !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && GetParent(hwnd) != surface);
     }
     HWND parent = GetParent(hwnd);
-    if (currentToken != token || (parent && parent != surface && parent != owner)) return failed("identity");
+    if (currentToken != token || (parent && parent != surface && parent != owner && parent != GetDesktopWindow())) return failed("identity");
     ShowWindow(hwnd, SW_HIDE);
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && !multrinParent(hwnd, NULL)) return failed("SetParent");
-    if (!multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE) || !multrinLong(hwnd, GWL_EXSTYLE, exStyle) ||
-        !multrinLong(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner))) return failed("styles/owner");
+    if (!multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE)) return failed("style");
+    if (!multrinLong(hwnd, GWL_EXSTYLE, exStyle)) return failed("extended style");
+    if (GetWindow(hwnd, GW_OWNER) != owner && !multrinLong(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner)))
+        return failed("owner");
     auto bounds = entry.Get("bounds").As<Napi::Object>();
     if (!SetWindowPos(hwnd, NULL, bounds.Get("x").As<Napi::Number>().Int32Value(), bounds.Get("y").As<Napi::Number>().Int32Value(),
         bounds.Get("width").As<Napi::Number>().Int32Value(), bounds.Get("height").As<Napi::Number>().Int32Value(),
@@ -223,6 +235,9 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     result.Set("width", Napi::Number::New(env, bounds.right - bounds.left));
     result.Set("height", Napi::Number::New(env, bounds.bottom - bounds.top));
     result.Set("clientWidth", Napi::Number::New(env, client.right)); result.Set("clientHeight", Napi::Number::New(env, client.bottom));
+    GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
+    GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);
+    result.Set("focused", Napi::Boolean::New(env, gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)));
     return result;
 }
 
@@ -237,6 +252,7 @@ Napi::Boolean multrinFocusChild(const Napi::CallbackInfo& info) {
     // SetParent connects host and child queues, but not this executor's
     // queue. Join only for this focus call and always undo the join.
     DWORD target = GetWindowThreadProcessId(hwnd, NULL), worker = GetCurrentThreadId();
+    MSG message{}; PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
     if (!AttachThreadInput(worker, target, TRUE)) return Napi::Boolean::New(info.Env(), false);
     HWND desired = hwnd;
     if (embedding.Has("focus")) {

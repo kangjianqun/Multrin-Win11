@@ -113,6 +113,9 @@ app.whenReady().then(async () => {
     for (let cycle = 0; cycle < 8; cycle++) {
       await visibility(entries[cycle % 2], false); await visibility(entries[(cycle + 1) % 2], true);
     }
+    host.focus(); await until(() => addon.getActiveWindow() === hostId, 'host did not gain foreground for the focus check');
+    assert.equal(await rpc({ type: 'activate', entry: entries[0] }), true);
+    assert(addon.inspectChildWindow(entries[0].id).focused, 'keyboard focus did not reach the embedded application');
     console.log('Native child embedding passed real WS_CHILD, clipping, movement, resizing, switching and boss visibility checks');
     for (const entry of entries) {
       assert.equal(await rpc({ type: 'release', entry }), true);
@@ -152,8 +155,11 @@ app.whenReady().then(async () => {
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally {
     // These are isolated disposable probe processes, never user applications.
-    for (const child of children) if (child.exitCode === null) child.kill();
-    host.destroy(); fs.rmSync(directory, { recursive: true, force: true });
+    await Promise.all(children.map(child => new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', resolve); child.kill();
+    })));
+    host.destroy(); fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     app.exit(process.exitCode || 0);
   }
 }).catch(error => { console.error(error); app.exit(1); });
