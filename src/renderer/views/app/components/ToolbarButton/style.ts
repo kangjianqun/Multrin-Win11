@@ -2,6 +2,7 @@ import styled, { css } from 'styled-components';
 
 import { TOOLBAR_BUTTON_WIDTH } from '~/renderer/views/app/constants';
 import { centerIcon } from '~/shared/mixins';
+import { cssUrl } from '~/shared/utils/css-url';
 
 export const Icon = styled.div<{ $size: number; $disabled: boolean; $icon: string; $opacity: number; $autoInvert: boolean }>`
   width: 100%;
@@ -23,7 +24,7 @@ export const Icon = styled.div<{ $size: number; $disabled: boolean; $icon: strin
   }) => css`
     ${centerIcon($size)};
     opacity: ${$disabled ? 0.25 : $opacity};
-    background-image: url(${$icon});
+    background-image: ${cssUrl($icon)};
   `};
 `;
 
@@ -33,6 +34,7 @@ export const Button = styled.div<{ $disabled: boolean }>`
   position: relative;
   transition: 0.2s background-color;
   width: ${TOOLBAR_BUTTON_WIDTH}px;
+  flex-shrink: 0;
   ${({ $disabled }: { $disabled: boolean }) => css`
     pointer-events: ${$disabled ? 'none' : 'auto'};
   `};

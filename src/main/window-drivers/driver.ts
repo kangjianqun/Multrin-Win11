@@ -19,6 +19,9 @@ export interface WindowDriver {
   hide(): void;
   bringToTop(): void;
   captureRegistration(host: number): RecoveryWindow;
+  prepareEmbedding(entry: RecoveryWindow): void;
+  layoutSurface(entry: RecoveryWindow, toolbar: number): void;
+  destroySurface(entry: RecoveryWindow): void;
   setShellStyle(style: number): void;
   showAsync(visible: boolean): void;
   execute: WindowCommandTransport['run'];

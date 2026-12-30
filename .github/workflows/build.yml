@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate child embedding (no installer)
 
 on:
+  push:
+    branches: ['codex/child-embedding-check-1798594781041']
   workflow_dispatch:
     inputs:
       installer:
@@ -72,6 +74,9 @@ jobs:
 
       - name: Check native window shell policy
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs
+
+      - name: Check real cross-process child embedding and crash recovery
+        run: .\node_modules\.bin\electron.cmd scripts/test-child-embedding.cjs
 
       - name: Check independent read-only Win32 prototype
         working-directory: native/window-service

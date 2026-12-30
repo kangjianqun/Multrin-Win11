@@ -22,9 +22,19 @@ export interface RecoveryWindow extends WindowIdentity {
   root?: number;
   auxiliary?: boolean;
   restoreVisible?: boolean;
+  // Present only for genuine WS_CHILD / SetParent hosting. Coordinates in
+  // bounds remain physical desktop pixels for detach and crash recovery.
+  embedding?: {
+    surface: number;
+    token: number;
+    style: number;
+    exStyle: number;
+    focus?: number;
+  };
 }
 
 export type WindowCommand =
+  | { type: 'attach-child' | 'layout-child'; entry: RecoveryWindow }
   | { type: 'collect'; entry: WindowIdentity & { host?: number } }
   | { type: 'activate'; entry: WindowIdentity; family?: RecoveryWindow[] }
   | { type: 'visibility'; entry: WindowIdentity; family?: RecoveryWindow[];

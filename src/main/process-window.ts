@@ -2,7 +2,8 @@ import { LegacyWindowDriver } from './window-drivers/legacy';
 import type { WindowDriver } from './window-drivers/driver';
 import { RecoveryWindow } from '../shared/window/protocol';
 import { AppWindow } from './windows/app';
-import { iohook, windowRecovery, windowExecutor } from '.';
+import { iohook, windowRecovery, windowExecutor, settings } from '.';
+import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 
 const HOSTED_SHELL_STYLE = 0x80; // WS_EX_TOOLWINDOW, without WS_EX_APPWINDOW
 
@@ -36,6 +37,11 @@ export class ProcessWindow {
   private releasing = false;
   private released = false;
   private lastVisibility: boolean;
+  private childLayoutPending = false;
+  private childLayoutDirty = false;
+  private attachmentAttempted = false;
+
+  public get isEmbedded() { return !!this.entry?.embedding; }
 
   private enqueue(operation: () => Promise<void>) {
     const result = this.operationTail.catch(() => {}).then(operation);
@@ -65,14 +71,16 @@ export class ProcessWindow {
   public toggleTransparency(enabled: boolean) { return this.driver.toggleTransparency(enabled); }
   public bringToTop() { return this.driver.bringToTop(); }
 
-  public attachToHost() {
+  public attachToHost(): void | Promise<void> {
     if (process.platform !== 'win32') return;
     if (this.hosted) return;
+    this.attachmentAttempted = true;
     // Persist recovery information BEFORE changing or hiding an external app.
     this.entry = this.driver.captureRegistration(this.parentWindow.getHandle());
     this.initialShellStyle = this.entry.shellStyle;
     this.initialOwner = this.entry.owner;
     if (!this.entry.stamp) throw new Error('Cannot identify window process');
+    if (settings?.object.childEmbedding) return this.attachEmbedded();
     windowRecovery.track(this.entry);
     this.hosted = true;
     // The taskbar style refresh may hide/show the incoming window. Finish it
@@ -81,12 +89,50 @@ export class ProcessWindow {
     this.setOwner(this.parentWindow.getHandle());
   }
 
+  private attachEmbedded() {
+    this.driver.prepareEmbedding(this.entry);
+    try {
+      windowRecovery.track(this.entry);
+    } catch (error) {
+      this.driver.destroySurface(this.entry);
+      this.entry = undefined;
+      throw error;
+    }
+    this.hosted = true;
+    return this.enqueue(async () => {
+      await windowRecovery.ensureReady();
+      this.driver.layoutSurface(this.entry, TOOLBAR_HEIGHT);
+      const result = await this.driver.execute({ type: 'attach-child', entry: this.entry });
+      if (result !== true) throw new Error('嵌入窗口已关闭或更换');
+      this.bossManaged = true;
+      this.lastVisibility = false;
+    });
+  }
+
+  public layoutEmbedded() {
+    if (!this.isEmbedded || !this.hosted || this.releasing || this.released) return;
+    this.driver.layoutSurface(this.entry, TOOLBAR_HEIGHT);
+    this.childLayoutDirty = true;
+    if (this.childLayoutPending) return;
+    this.childLayoutPending = true;
+    this.enqueue(async () => {
+      while (this.childLayoutDirty && !this.releasing && !this.released) {
+        this.childLayoutDirty = false;
+        const result = await this.driver.execute({ type: 'layout-child', entry: this.entry });
+        if (result !== true) throw new Error('嵌入窗口布局未确认');
+      }
+    }).catch(error => windowRecovery.log(`child layout failed: ${error.message}`))
+      .finally(() => { this.childLayoutPending = false; });
+  }
+
   public detach(mouseup = false): Promise<void> {
     const handler = (): Promise<void> => {
-      if (!this.isWindow()) return Promise.resolve();
-      if (this.hosted && this.entry) {
+      // A rejected DPI/identity/journal preflight never touched the app.
+      if (this.attachmentAttempted && !this.hosted && !this.released) return Promise.resolve();
+      if ((this.hosted || this.released) && this.entry) {
         return this.releaseForExit();
       }
+      if (!this.isWindow()) return Promise.resolve();
       // Do not depend on the host still existing when a delayed drag ends.
       if (process.platform === 'win32') {
         this.driver.hide();
@@ -155,7 +201,7 @@ export class ProcessWindow {
     if (!this.isWindow() || this.releasing || this.released) return;
     ++this.visibilitySequence;
     if (this.bossManaged) {
-      this.setBossVisibility(false).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
+      this.setBossVisibility(false, this.isEmbedded).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
       return;
     }
     // Only ordinary tab switching uses transparent parking. Ownership stays
@@ -200,7 +246,8 @@ export class ProcessWindow {
     if (this.releasing || this.released) return;
     this.bossManaged = true;
     let bounds: any;
-    if (visible && !this.parentWindow.isMinimized()) {
+    if (visible && this.isEmbedded) this.driver.layoutSurface(this.entry, TOOLBAR_HEIGHT);
+    if (visible && !this.isEmbedded && !this.parentWindow.isMinimized()) {
       const area = this.parentWindow.getContentArea();
       const scale = this.getMonitor().getScaleFactor();
       bounds = {};
@@ -223,10 +270,17 @@ export class ProcessWindow {
     this.releasing = true;
     return this.enqueue(async () => {
       try {
-        if (!this.entry || this.released) return;
-        const result = await this.driver.execute({ type: 'release', entry: this.entry, family: this.family });
-        if (result !== true && !(result && result.gone)) throw new Error('窗口释放未确认');
-        this.hosted = false; this.released = true;
+        if (!this.entry) return;
+        if (!this.released) {
+          const result = await this.driver.execute({ type: 'release', entry: this.entry, family: this.family });
+          if (result !== true && !(result && result.gone)) throw new Error('窗口释放未确认');
+          // Never destroy a surface until SetParent + full-style restoration
+          // has been acknowledged by the independent executor.
+          if (this.isEmbedded) this.driver.destroySurface(this.entry);
+          this.hosted = false; this.released = true;
+        }
+        // Retry durable cleanup if a previous release succeeded but saving
+        // the journal failed; do not move/show the external app a second time.
         windowRecovery.forget(this.id);
       } finally { this.releasing = false; }
     });

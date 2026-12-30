@@ -1,5 +1,6 @@
 // Compiled into node-window-manager's existing Windows N-API addon.
 // Only the taskbar-related bits are changed; layered/rendering flags survive.
+#include "multrin-window-child.inc"
 Napi::Number multrinGetWindowShellStyle(const Napi::CallbackInfo& info) {
     HWND hwnd = reinterpret_cast<HWND>(info[0].As<Napi::Number>().Int64Value());
     if (!IsWindow(hwnd)) {

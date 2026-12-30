@@ -25,7 +25,7 @@ export default defineConfig({
       transformIndexHtml(html) { return html.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
         .replace("connect-src 'self'", "connect-src 'self' ws://localhost:* ws://127.0.0.1:*"); },
     }],
-    build: { outDir: resolve('build/renderer'), emptyOutDir: true, minify: true,
+    build: { outDir: resolve('build/renderer'), emptyOutDir: true, minify: true, assetsInlineLimit: 0,
       rollupOptions: { input: { app: resolve('static/pages/app.html'), menu: resolve('static/pages/menu.html') } } },
   },
 });

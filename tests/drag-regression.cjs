@@ -562,6 +562,34 @@ test('closing prevents late mouse release from committing a pending attachment',
   down(f); f.flush(); assert.equal(f.app.draggedWindow, null);
   assert.throws(() => f.app.prepareContainer({}), /关闭/);
 });
+test('a pending real child attach rejects duplicate capture and is released before host shutdown', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  let attached, released, releaseCalls = 0, closes = 0;
+  const pending = new Promise(resolve => { attached = resolve; });
+  win.attachToHost = () => pending;
+  win.releaseForExit = async () => { releaseCalls++; await pending; await new Promise(resolve => { released = resolve; }); };
+  f.app.close = () => { closes++; };
+  const container = f.app.prepareContainer(win, true);
+  const task = f.app.attachNewContainer(container, win);
+  assert.equal(f.app.prepareContainer(new f.ProcessWindow(10)), container);
+  let prevented = 0;
+  f.hostEvents.emit('close', { preventDefault() { prevented++; } });
+  assert.equal(prevented, 1); assert.equal(releaseCalls, 1); assert.equal(closes, 0);
+  attached(); await pending; await Promise.resolve();
+  assert.equal(f.app.containers.length, 0, 'closing must not publish a late attachment');
+  released(); await task; await Promise.resolve(); await Promise.resolve();
+  assert.equal(closes, 1); assert.equal(f.app.closePrepared, true);
+});
+test('failed child attachment keeps a retryable tab if native rollback also fails', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  win.attachToHost = () => Promise.reject(Error('attach timed out'));
+  win.detach = () => Promise.reject(Error('release timed out'));
+  const container = f.app.prepareContainer(win, true);
+  await f.app.attachNewContainer(container, win);
+  assert(f.app.containers.includes(container)); assert.equal(f.app.pendingAttachments.size, 0);
+  assert(f.sent.some(item => item[0] === 'attachment-error'));
+  assert(!f.sent.some(item => item[0] === 'remove-tab'));
+});
 test('capture cleanup is idempotent and releases only owned shortcuts and subscriptions', () => {
   const f = fixture(), container = { id: 100, windows: [{ id: 10 }] };
   f.app.containers = [container]; f.app.selectedContainer = container;

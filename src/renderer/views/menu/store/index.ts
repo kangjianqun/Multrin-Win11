@@ -6,7 +6,7 @@ export class Store {
 
   public id = 0;
 
-  public settings = { dark: false, bossKey: 'Control+L' };
+  public settings = { dark: false, bossKey: 'Control+L', childEmbedding: false };
 
   public attachingEnabled = false;
 

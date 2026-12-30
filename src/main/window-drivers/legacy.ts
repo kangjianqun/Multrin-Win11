@@ -1,6 +1,7 @@
 import { Window, addon } from 'node-window-manager';
 import { RecoveryWindow, WindowBounds, WindowCommand, WindowCommandTransport } from '../../shared/window/protocol';
 import { WindowDriver } from './driver';
+import { randomInt } from 'crypto';
 
 // Keep the third-party object behind a boundary. ProcessWindow owns business
 // state and no longer inherits native-library behavior or undocumented fields.
@@ -42,6 +43,28 @@ export class LegacyWindowDriver implements WindowDriver {
       shellStyle: addon.getWindowShellStyle(this.id), bounds: addon.getWindowBounds(this.id) };
   }
   public setShellStyle(style: number) { addon.setWindowShellStyle(this.id, style); }
+  public prepareEmbedding(entry: RecoveryWindow) {
+    if (typeof addon.captureChildWindow !== 'function' || typeof addon.createChildSurface !== 'function') {
+      throw new Error('当前原生模块不支持子窗口嵌入，请安装包含此功能的新版本');
+    }
+    // Capture and preflight are read-only; unsupported windows stay untouched.
+    const snapshot = addon.captureChildWindow(this.id, entry.host);
+    const token = randomInt(1, 0x7fffffff);
+    const surface = addon.createChildSurface(entry.host, token);
+    if (!Number.isSafeInteger(surface) || surface <= 0) throw new Error('无法创建原生标签容器');
+    entry.embedding = { ...snapshot, surface, token };
+  }
+  public layoutSurface(entry: RecoveryWindow, toolbar: number) {
+    const embedding = entry.embedding;
+    if (!embedding || !addon.positionChildSurface(embedding.surface, entry.host, embedding.token, toolbar)) {
+      throw new Error('无法调整原生标签容器');
+    }
+  }
+  public destroySurface(entry: RecoveryWindow) {
+    if (entry.embedding && !addon.destroyChildSurface(entry.embedding.surface, entry.embedding.token)) {
+      throw new Error('原生标签容器仍被使用');
+    }
+  }
   public showAsync(visible: boolean) { if (addon?.showHostedWindowAsync) addon.showHostedWindowAsync(this.id, visible); }
 
   public execute(command: WindowCommand, current?: () => boolean) {

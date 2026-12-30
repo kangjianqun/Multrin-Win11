@@ -60,6 +60,12 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
             <MenuItemTitle>允许拖入窗口</MenuItemTitle>
             <Switch value={store.attachingEnabled} />
           </MenuItem>
+          <MenuItem title="只影响之后拖入的窗口；不兼容的软件可关闭此开关后重新拖入。" onClick={() =>
+            ipcRenderer.send('set-child-embedding', !store.settings.childEmbedding)}>
+            <Icon as="span" aria-hidden="true" style={{ backgroundImage: 'none', filter: 'none', textAlign: 'center' }}>▣</Icon>
+            <MenuItemTitle>真实子窗口嵌入（实验）</MenuItemTitle>
+            <Switch value={store.settings.childEmbedding} />
+          </MenuItem>
         </MenuItems>
       </Content>
     </div>

@@ -8,6 +8,10 @@ async function recoverOne(entry, addon) {
   const current = addon.initWindow(entry.id);
   if (current.processId !== entry.processId) return; // HWND was reused.
   if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return;
+  if (entry.embedding) {
+    if (!addon.restoreChildWindow(entry)) throw Error('Cannot detach embedded window; recovery record retained');
+    return;
+  }
   if (entry.auxiliary && !entry.restoreVisible) return;
   const owner = addon.getWindowOwner(entry.id);
   if (owner && owner !== entry.host && owner !== entry.owner) return;
@@ -30,10 +34,23 @@ function valid(entry, addon) {
 }
 
 async function execute(command, addon) {
+  if (!command || !['attach-child', 'layout-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
+    throw Error('Unknown window command');
+  }
   const { entry } = command;
   if (!valid(entry, addon)) return { gone: true };
+  if (command.type === 'attach-child') {
+    if (!entry.embedding || !addon.attachChildWindow(entry)) throw Error('原生子窗口嵌入未完成，请移出后重试或关闭实验模式');
+    return true;
+  }
   if (command.type === 'release') {
     for (const item of [entry, ...(command.family || [])]) await recoverOne(item, addon);
+    return true;
+  }
+  if (entry.embedding && (addon.getChildWindowToken(entry.id) !== entry.embedding.token ||
+      addon.getWindowOwner(entry.id) !== entry.embedding.surface)) throw Error('嵌入窗口身份或父窗口已改变');
+  if (command.type === 'layout-child') {
+    if (!entry.embedding || !addon.layoutChildWindow(entry)) throw Error('Cannot lay out embedded window');
     return true;
   }
   if (command.type === 'collect') {
@@ -58,24 +75,32 @@ async function execute(command, addon) {
   if (command.type === 'activate') {
     const modal = (command.family || []).slice().reverse().find(item =>
       item.restoreVisible && valid(item, addon) && addon.isWindowVisible(item.id));
-    return addon.activateHostedWindow(modal ? modal.id : entry.id);
+    return modal ? addon.activateHostedWindow(modal.id) :
+      entry.embedding ? addon.focusChildWindow(entry) : addon.activateHostedWindow(entry.id);
   }
   const family = [entry, ...(command.family || [])].filter(item => valid(item, addon) &&
     (!command.visible || !item.auxiliary || item.restoreVisible));
   if (command.visible && command.opaque) {
     addon.setWindowOpacity(entry.id, 1); addon.toggleWindowTransparency(entry.id, false);
   }
-  if (command.visible && command.bounds) {
+  if (entry.embedding && command.visible && !addon.layoutChildWindow(entry)) throw Error('Cannot prepare child layout');
+  if (!entry.embedding && command.visible && command.bounds) {
     const current = addon.getWindowBounds(entry.id), bounds = command.bounds;
     if (['x', 'y', 'width', 'height'].some(key => current[key] !== bounds[key])) {
       if (!addon.positionHostedWindow(entry.id, bounds)) throw Error('Cannot prepare window bounds');
     }
   }
+  if (entry.embedding && command.visible && !addon.showHostedWindowAsync(entry.embedding.surface, true)) {
+    throw Error('Cannot show child surface');
+  }
   for (const item of family) {
     if (!addon.showHostedWindowAsync(item.id, command.visible)) throw Error('Cannot request window visibility');
   }
+  if (entry.embedding && !command.visible && !addon.showHostedWindowAsync(entry.embedding.surface, false)) {
+    throw Error('Cannot hide child surface');
+  }
   const deadline = Date.now() + 1500;
-  const layoutReady = () => !command.visible || !command.bounds ||
+  const layoutReady = () => !!entry.embedding || !command.visible || !command.bounds ||
     ['x', 'y', 'width', 'height'].every(key => Math.abs(addon.getWindowBounds(entry.id)[key] - command.bounds[key]) <= 2);
   while (family.some(item => valid(item, addon) && addon.isWindowVisible(item.id) !== command.visible) ||
       (valid(entry, addon) && !layoutReady())) {

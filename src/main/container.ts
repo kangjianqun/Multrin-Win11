@@ -20,12 +20,13 @@ export class Container {
   ) {
     this.attached = [window];
     window.dragged = dragged;
-    this.rearrangeWindows();
+    // Geometry changes start only after recovery registration and attachment.
   }
 
   public rearrangeWindows() {
     const window = this.attached[0];
     if (!window || this.removing || window.dragged || window.resizing || this.appWindow.isMinimized()) return;
+    if (window.isEmbedded) { window.layoutEmbedded(); return; }
     const area = this.appWindow.getContentArea();
     const bounds = { x: area.x, y: area.y, width: Math.floor(area.width), height: Math.floor(area.height) };
     const current = window.getBounds();

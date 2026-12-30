@@ -93,6 +93,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
 }).outputText, { exports: legacyDriverExports, require(name) {
   if (name === 'node-window-manager') return { Window: NativeWindow, get addon() { return shellAddon; } };
+  if (name === 'crypto') return require('crypto');
   throw Error(name);
 } });
 const shellAddon = {
@@ -108,6 +109,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
 }).outputText, { exports: nativeExports, process: { platform: 'win32' },
   setTimeout: fn => visibilityTimers.push(fn), Date: { now: () => clock }, require: name => {
   if (name === './window-drivers/legacy') return legacyDriverExports;
+  if (name === '~/renderer/views/app/constants/design') return { TOOLBAR_HEIGHT: 40 };
   if (name === 'node-window-manager') return { Window: NativeWindow, addon: shellAddon };
   if (name === '.') return { iohook: hooks, windowExecutor: { async run(command) {
     const target = nativeInstances.get(command.entry.id);
