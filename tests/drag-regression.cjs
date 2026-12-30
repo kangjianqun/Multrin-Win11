@@ -580,6 +580,39 @@ test('a pending real child attach rejects duplicate capture and is released befo
   released(); await task; await Promise.resolve(); await Promise.resolve();
   assert.equal(closes, 1); assert.equal(f.app.closePrepared, true);
 });
+test('closing a tab during real child attach cancels display and retains ownership until detach completes', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10);
+  let attached, released;
+  win.attachToHost = () => new Promise(resolve => { attached = resolve; });
+  win.detach = () => new Promise(resolve => { released = resolve; });
+  const container = f.app.prepareContainer(win, true);
+  const task = f.app.attachNewContainer(container, win);
+  assert.equal(f.app.cancelPendingTab(container.id), true);
+  assert.equal(f.app.cancelPendingTab(999), false);
+  attached(); await Promise.resolve();
+  assert(f.app.containers.includes(container)); assert(container.isRemoving);
+  assert.equal(f.app.selectedContainer, undefined);
+  assert.equal(f.app.pendingAttachments.size, 1);
+  released(); await task;
+  assert.equal(f.app.containers.length, 0); assert.equal(f.app.pendingAttachments.size, 0);
+});
+test('child attach completing while boss-hidden keeps a restorable selection without showing software', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10); let attached, shows = 0;
+  win.attachToHost = () => new Promise(resolve => { attached = resolve; }); win.show = () => shows++;
+  const container = f.app.prepareContainer(win, true);
+  const task = f.app.attachNewContainer(container, win);
+  f.app.isBossHidden = true; attached(); await task; f.flush();
+  assert.equal(f.app.selectedContainer, container); assert.equal(shows, 0);
+  assert(f.sent.some(item => item[0] === 'hidden-tabs-state' && item[1].selectedId === container.id));
+});
+test('attachment selection waits until the group visibility transition finishes', async () => {
+  const f = fixture(true), win = new f.ProcessWindow(10); let shows = 0;
+  win.show = () => shows++;
+  const container = f.app.prepareContainer(win, true);
+  f.visibility.busy = true; f.app.attachNewContainer(container, win); f.flush();
+  assert.equal(shows, 0); f.visibility.busy = false; f.flush();
+  assert.equal(f.app.selectedContainer, container); assert.equal(shows, 1);
+});
 test('failed child attachment keeps a retryable tab if native rollback also fails', async () => {
   const f = fixture(true), win = new f.ProcessWindow(10);
   win.attachToHost = () => Promise.reject(Error('attach timed out'));

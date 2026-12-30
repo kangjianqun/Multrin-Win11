@@ -62,6 +62,7 @@ export class AppWindow extends DesktopWindow {
   private captureFailure: Error;
   private mouseMoved = false;
   private pendingAttachments = new Map<ProcessWindow, Container>();
+  private cancelledPendingTabs = new Set<number>();
 
   public constructor() {
     super({
@@ -573,6 +574,13 @@ export class AppWindow extends DesktopWindow {
     ) || Array.from(this.pendingAttachments?.entries() || []).find(([window]) => window.id === windowId)?.[1];
   }
 
+  public cancelPendingTab(id: number) {
+    if (!Array.from(this.pendingAttachments?.values() || []).some(container => container.id === id)) return false;
+    if (!this.cancelledPendingTabs) this.cancelledPendingTabs = new Set();
+    this.cancelledPendingTabs.add(id);
+    return true;
+  }
+
   public prepareContainer(window: ProcessWindow, dragged = true) {
     if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭，无法添加窗口');
     const hosted = this.findHostedContainer(window.id);
@@ -623,7 +631,16 @@ export class AppWindow extends DesktopWindow {
       this.willAttachWindow = false;
       return attachment.then(() => {
         // close() has already queued a release behind this attach operation.
-        if (!this.isDestroyed() && !this.isClosing) this.finishAttachment(container, win);
+        if (this.isDestroyed() || this.isClosing) return undefined;
+        if (this.cancelledPendingTabs?.has(container.id)) {
+          // A fast tab-close can arrive while the watchdog/native attach is
+          // pending. Keep ownership until detach acknowledges, without ever
+          // displaying or selecting this cancelled tab.
+          this.containers.push(container);
+          return container.removeWindow(win.id, true);
+        }
+        this.finishAttachment(container, win);
+        return undefined;
       }).catch(async error => {
         // Keep a live reference until rollback is acknowledged. If rollback
         // fails, retain a retryable tab and block unsafe host destruction.
@@ -635,7 +652,10 @@ export class AppWindow extends DesktopWindow {
           this.restoreFailedDetach(container, rollbackError);
         }
         this.reportAttachmentError(error);
-      }).finally(() => { this.pendingAttachments.delete(win); });
+      }).finally(() => {
+        this.pendingAttachments.delete(win);
+        this.cancelledPendingTabs?.delete(container.id);
+      });
     }
 
     this.finishAttachment(container, win);
@@ -645,6 +665,10 @@ export class AppWindow extends DesktopWindow {
 
     this.containers.push(container);
     this.willAttachWindow = false;
+    if (this.isBossHidden) {
+      if (!this.selectedContainer) this.selectedContainer = container;
+      this.publishHiddenState();
+    }
 
     try {
       container.rearrangeWindows();
@@ -658,11 +682,15 @@ export class AppWindow extends DesktopWindow {
       throw error;
     }
 
-    setTimeout(() => {
-      if (!this.isDestroyed() && !this.isClosing && this.containers.includes(container)) {
-        this.selectContainer(container);
+    const selectWhenReady = () => {
+      if (this.isDestroyed() || this.isClosing || !this.containers.includes(container) || this.isBossHidden) return;
+      if (this.isSwitchingContainer || (visibilityController && visibilityController.busy)) {
+        setTimeout(selectWhenReady, 50); return;
       }
-    }, 50);
+      this.selectContainer(container);
+      if (this.selectedContainer === container) emitRendererEvent(this.webContents, 'select-tab', container.id);
+    };
+    setTimeout(selectWhenReady, 50);
 
     this.controlShortcuts(win.id);
   }

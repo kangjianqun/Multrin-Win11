@@ -57,6 +57,9 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   console.log('PASS asynchronous initialization waits for settings and returns the owning host');
   nativeIpc.on('select-window',(_event,id)=>calls.push(['select',id]));
   assert.equal((await request({action:'select-tab',id:999})).ok,false);
+  host.cancelPendingTab=id=>id===51;
+  assert.equal((await request({action:'detach-tab',id:51})).ok,true);
+  assert.equal((await request({action:'detach-tab',id:52})).ok,false);
   await assert.rejects(request({action:'select-tab',id:50},menu));
   await request({action:'select-tab',id:50}); assert(calls.some(call=>call[0]==='select'&&call[1]===50));
   await assert.rejects(request({action:'begin-recording'}));

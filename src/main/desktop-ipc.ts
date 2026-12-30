@@ -29,7 +29,9 @@ export function registerDesktopIpc(options: {
     if (['select-tab', 'detach-tab', 'hide-tab', 'tab-menu'].includes(command.action)) {
       if (role !== 'app') throw new Error('该操作只能在标签窗口执行');
       const request = command as { action: string; id: number; nextId?: number };
-      if (!host.containers.some((item: any) => item.id === request.id)) return { ok: false };
+      if (!host.containers.some((item: any) => item.id === request.id)) {
+        return { ok: request.action === 'detach-tab' && !!host.cancelPendingTab?.(request.id) };
+      }
       if (request.action === 'select-tab') legacy('select-window', request.id);
       else if (request.action === 'detach-tab') legacy('detach-window', request.id);
       else if (request.action === 'hide-tab') legacy('hide-tab', request.id,

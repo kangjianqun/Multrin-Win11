@@ -120,7 +120,11 @@ app.whenReady().then(async () => {
     for (const entry of entries) {
       assert.equal(await rpc({ type: 'release', entry }), true);
       const restored = addon.inspectChildWindow(entry.id);
-      assert.equal(restored.style, entry.embedding.style); assert.equal(restored.exStyle, entry.embedding.exStyle);
+      // Recovery deliberately reveals the detached root, even if a source app
+      // had already hidden it when registration was captured. All other
+      // original style bits, including WS_CHILD/WS_POPUP, must match exactly.
+      assert.equal((restored.style | 0x10000000) >>> 0, (entry.embedding.style | 0x10000000) >>> 0);
+      assert.equal(restored.exStyle, entry.embedding.exStyle);
       assert.equal(restored.parent, entry.owner); assert(addon.isWindowVisible(entry.id));
       assert.equal(addon.getChildWindowToken(entry.id), 0);
       assert(addon.getWindows().includes(entry.id));
@@ -148,7 +152,8 @@ app.whenReady().then(async () => {
     await until(() => watcher.exitCode !== null, 'child recovery after real host termination timed out', 20000);
     assert.equal(watcher.exitCode, 0); assert(addon.isWindow(crashEntry.id), 'foreign root was lost when its host terminated');
     assert(addon.isWindowVisible(crashEntry.id));
-    assert.equal(addon.inspectChildWindow(crashEntry.id).style, crashEntry.embedding.style);
+    assert.equal((addon.inspectChildWindow(crashEntry.id).style | 0x10000000) >>> 0,
+      (crashEntry.embedding.style | 0x10000000) >>> 0);
     assert.equal(addon.getChildWindowToken(crashEntry.id), 0);
     assert(!fs.existsSync(manifest));
     console.log('Independent watchdog recovered a real embedded foreign window after its actual host process terminated');
