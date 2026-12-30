@@ -119,7 +119,7 @@ fn main() { unsafe {
                 }
                 SetPhysicalCursorPos(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));button(MOUSEEVENTF_LEFTDOWN);
                 std::thread::sleep(std::time::Duration::from_millis(160));
-                if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*12,point.y+step*6);std::thread::sleep(std::time::Duration::from_millis(30));}}
+                if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*if resizing{512}else{12},point.y+step*if resizing{512}else{6});std::thread::sleep(std::time::Duration::from_millis(30));}}
                 button(MOUSEEVENTF_LEFTUP);
                 if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"}}));io::stdout().flush().unwrap();}
             });

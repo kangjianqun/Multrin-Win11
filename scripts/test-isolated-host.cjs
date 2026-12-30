@@ -117,8 +117,13 @@ app.whenReady().then(async()=>{
         const bounded=addon.inspectChildWindow(Number(nativeHost.id));
         assert.equal((await input('resize-root')).event,'resize-complete');
         const attempted=addon.inspectChildWindow(Number(nativeHost.id));
-        assert.equal(attempted.width,bounded.width,'physical corner dragging exceeded software width');
-        assert.equal(attempted.height,bounded.height,'physical corner dragging exceeded software height');
+        const child=addon.inspectChildWindow(selected.id),viewport=addon.inspectChildWindow(selected.embedding.surface),scale=child.width/child.logicalWidth;
+        const maximumWidth=((sizing.fixed?sizing.width:sizing.maxWidth)+(sizing.frameWidth||0))*scale;
+        const maximumHeight=((sizing.fixed?sizing.height:sizing.maxHeight)+(sizing.frameHeight||0))*scale+viewport.y-attempted.clientY;
+        assert(Math.abs(attempted.clientWidth-maximumWidth)<=2,
+          `physical corner dragging missed software width: ${JSON.stringify({bounded,attempted,maximumWidth})}`);
+        assert(Math.abs(attempted.clientHeight-maximumHeight)<=2,
+          `physical corner dragging missed software height: ${JSON.stringify({bounded,attempted,maximumHeight})}`);
         console.log('ROOT LIMIT: physical corner dragging stopped at the selected software maximum');
       }
       console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
