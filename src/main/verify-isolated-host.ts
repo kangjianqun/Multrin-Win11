@@ -232,8 +232,10 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert(windows.every(window=>window.isVisible()));
     await assert.rejects(host.isolatedHost.request({type:'close'}),/view-still-attached/);
   }
+  const inputRegion=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect(),s=devicePixelRatio;return{right:Math.max(0,Math.round((innerWidth-r.right)*s)),top:Math.round(r.top*s),width:Math.round(r.width*s),height:Math.round(r.height*s)};})()`);
+  await host.isolatedHost.setDragRegion(inputRegion);
   writeFileSync(resultFile, JSON.stringify({ ok:true, packaged:app.isPackaged, version:app.getVersion(), ui:process.pid, view:viewHandle,
-    host:host.isolatedHost.identity, entries,normalClose,dragRegion:host.dragRegion }));
+    host:host.isolatedHost.identity, entries,normalClose,dragRegion:inputRegion }));
   if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');
 }

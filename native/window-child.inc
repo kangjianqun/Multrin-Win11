@@ -376,6 +376,14 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
       result.Set("logicalHeight",Napi::Number::New(env,logicalBounds.bottom-logicalBounds.top));
       result.Set("logicalClientWidth",Napi::Number::New(env,logicalClient.right));result.Set("logicalClientHeight",Napi::Number::New(env,logicalClient.bottom)); }
     result.Set("dpiMode", Napi::String::New(env, multrinDpiName(hwnd)));
+    if(GetPropW(hwnd,L"Multrin.Host.Session.v1")) {
+        auto drag=Napi::Object::New(env);
+        drag.Set("right",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Right.v1"))));
+        drag.Set("top",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Top.v1"))));
+        drag.Set("width",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Width.v1"))));
+        drag.Set("height",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Height.v1"))));
+        result.Set("dragRegion",drag);
+    }
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);
     result.Set("focused", Napi::Boolean::New(env, gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)));

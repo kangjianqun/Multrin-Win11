@@ -104,7 +104,8 @@ app.whenReady().then(async()=>{
       });
       const before=addon.inspectChildWindow(Number(nativeHost.id));
       const region=result.dragRegion;assert(region&&region.width>0);
-      assert.equal((await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)})).event,'drag-complete');
+      const captionInput=await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)});
+      console.log('Embedded caption input',JSON.stringify({region,...captionInput}));assert.equal(captionInput.event,'drag-complete');
       const dragged=addon.inspectChildWindow(Number(nativeHost.id));
       console.log('Embedded caption drag geometry',JSON.stringify({before,dragged}));
       assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
