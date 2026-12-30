@@ -18,6 +18,8 @@
 
 ## 本轮代码与构建
 
+**.15 之后的源码修复，尚未打包**：不同 DPI 模式的软件改用匹配的原生标签容器，在同一屏幕上也可混合收纳；[Windows 源码与恢复检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)通过。已安装的 .15 不会自动包含此修复，详见 [混合 DPI 说明](CHILD-EMBEDDING.md)。
+
 **1.3.1-win11.15 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。解压后运行 Multrin.exe。包含工具栏白条／图标修复和 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。实验模式默认关闭，先开启实验开关，再开启允许拖入；切回兼容模式需关闭实验开关并重启。
 
 **上一版 1.3.1-win11.14**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。

@@ -1,8 +1,6 @@
-name: Validate mixed DPI hosting (no installer)
+name: Build Windows installer
 
 on:
-  push:
-    branches: ['codex/mixed-dpi-check-1798609576092']
   workflow_dispatch:
     inputs:
       installer:

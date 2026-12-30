@@ -1,3 +1,13 @@
+# 未发布：真实子窗口的混合 DPI 修复
+
+- 修复不同 DPI 感知模式的软件被直接拒绝接入：原生顶层窗口启用 Windows MIXED DPI 承载，每个标签容器按目标软件的原始 DPI context 创建。
+- 实际 SetParent 仍要求软件与其直接容器 DPI context 完全相同；不改软件的 DPI 设置，不移除身份、会话和恢复保护。
+- 修正旧软件容器的逻辑尺寸与桌面物理坐标处理，移出时按原物理矩形恢复。错误信息增加目标与宿主 DPI 模式。
+- [Windows 源码检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)：160 项回归、界面／原生检查，以及 unaware、system、per-monitor、per-monitor-v2、unaware-gdi 窗口的接入、布局、切换、显隐、正常退出与界面终止恢复。额外核对未拖入窗口、软件进程和新弹窗的 DPI 没有改变。
+- 仅源码修复，尚未构建新安装包；已发布 .15 不包含此修复。125%／150% 和混合缩放多屏、真实软件与游戏仍需 Win11 实机验收。
+
+---
+
 # 1.3.1-win11.15
 
 - [Windows 自动检查及安装版构建通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347)，只提供 Multrin.exe 安装版。160 项回归、2 项界面检查、两组各 3 项 Rust 测试与打包后主入口、资源及实际窗口恢复检查通过。
