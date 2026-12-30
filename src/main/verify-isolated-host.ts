@@ -26,12 +26,13 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const barrier=new Promise<void>((_resolve,reject)=>{rejectHandshake=reject;});
   NativeHost.prototype.request=async function(command) {
     const result=await request.call(this,command);
-    if(command.type==='view') {failedRoot=this.id;reached();await barrier;}
+    if(command.type==='view') {failedRoot=this.id;this.end();reached();await barrier;}
     return result;
   };
   try {
     const first=host.ensureNativeHost();await reachedView;
     const second=host.ensureNativeHost();assert.equal(first,second,'concurrent attachment bypassed UI initialization');
+    await pause(350);assert(!host.isDestroyed(),'native recovery destroyed the live UI before handshake rollback');
     const rejected=assert.rejects(first,/Injected UI handshake failure/);
     rejectHandshake(new Error('Injected UI handshake failure'));await rejected;
   } finally {NativeHost.prototype.request=request;}

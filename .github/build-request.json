@@ -5,5 +5,6 @@
   "nativeUiRollback": true,
   "concurrentInitAndBossKey": true,
   "interactiveSizingEdges": true,
-  "attempt": 1
+  "preserveLiveUiDuringRecovery": true,
+  "attempt": 2
 }

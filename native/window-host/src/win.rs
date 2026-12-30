@@ -253,6 +253,10 @@ impl Host {
             if let Ok(Some(status)) = job.try_wait() { self.recovery_ok = status.success(); self.recovery_job = None; self.retry = Instant::now() + Duration::from_secs(5); }
         }
         if self.recovery_ok && !has_foreign_owned(self.window,self.parent_id) && self.surfaces.values().all(|s| GetWindow(s.window, GW_CHILD).is_null()) {
+            // A broken pipe can be noticed BEFORE Electron gets a chance to
+            // roll back its UI attachment. Do not DestroyWindow the live UI
+            // along with its parent. A dead Electron process has no valid view.
+            if self.view.as_ref().is_some_and(|view| valid(view)&&hwnd(&view.id).is_ok_and(|view|GetParent(view)==self.window)){return;}
             for surface in self.surfaces.values() { DestroyWindow(surface.window); }
             self.surfaces.clear(); DestroyWindow(self.window); return;
         }
@@ -374,7 +378,10 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
         }
         WM_CLOSE => {
             HOST.with(|state| { if let Ok(mut state) = state.try_borrow_mut() { if let Some(host) = state.as_mut() {
-                if host.disconnected { host.retry = Instant::now(); } else { output(json!({"version":VERSION,"session":host.session,"event":"close-requested"})); }
+                if host.disconnected {
+                    host.retry = Instant::now();
+                    if let Some(view)=&host.view {if valid(view){if let Ok(view)=hwnd(&view.id){PostMessageW(view,WM_CLOSE,0,0);}}}
+                } else { output(json!({"version":VERSION,"session":host.session,"event":"close-requested"})); }
             }}}); return 0;
         }
         WM_MOVE | WM_SIZE | WM_ACTIVATE => { PostMessageW(window, CHANGED, 0, 0); }
