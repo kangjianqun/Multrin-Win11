@@ -6,7 +6,8 @@ export default defineConfig({
     resolve: { alias: { '~': resolve('src') } },
     plugins: [externalizeDepsPlugin()],
     build: { outDir: 'build/main', rollupOptions: {
-      input: resolve('src/main/index.ts'), output: { entryFileNames: 'index.cjs', format: 'cjs' },
+      input: { index: resolve('src/main/bootstrap.ts'), application: resolve('src/main/index.ts') },
+      external: ['./application.cjs'], output: { entryFileNames: '[name].cjs', format: 'cjs' },
     } },
   },
   preload: {

@@ -68,7 +68,9 @@ export const iohook = new InputMonitor(uIOhook);
 
 app.on('ready', () => {
   if (!gotTheLock) return;
+  if (verifyMode) console.log('[verify] starting global input');
   iohook.start();
+  if (verifyMode) console.log('[verify] global input started');
 
   // Create our menu entries so that we can use macOS shortcuts
   Menu.setApplicationMenu(
@@ -100,6 +102,7 @@ app.on('ready', () => {
   });
 
   appWindows.push(new AppWindow());
+  if (verifyMode) console.log('[verify] host created');
 
   const updateTray = () => {
     if (!tray) return;
@@ -153,6 +156,7 @@ app.on('ready', () => {
   });
 
   if (verifyMode) {
+    console.log('[verify] checking real host');
     const resultFile = app.commandLine.getSwitchValue('verify-result') || resolve(dataPath, 'verification.json');
     verifyInstalledApp(appWindows[0], visibilityController, resultFile).then(() => {
       windowExecutor.close(); app.exit(0);

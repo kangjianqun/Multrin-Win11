@@ -17,6 +17,7 @@ async function until(check: () => Promise<boolean>, description: string) {
 // Uses the REAL bundled index, AppWindow and executor, with no external tabs.
 export async function verifyInstalledApp(host: any, controller: any, resultFile: string) {
   const observations: any[] = [];
+  console.log('[verify] cycling host visibility');
   for (let cycle = 0; cycle < 3; cycle++) {
     await controller.request(true);
     assert.equal(host.isVisible(), false, 'bundled application did not hide its host');
@@ -28,6 +29,7 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
     observations.push({ cycle, hidden: false });
   }
   const contents = host.menu.webContents;
+  console.log('[verify] checking shortcut recorder');
   host.menu.show();
   await until(() => contents.executeJavaScript(`!!Array.from(document.querySelectorAll('*')).find(e => e.childElementCount === 0 && e.textContent === '老板键设置')`), 'settings menu did not load');
   const openRecorder = async () => {
@@ -48,6 +50,7 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'Escape did not cancel recording');
   host.menu.hide();
+  console.log('[verify] checking hosted tabs');
 
   let hostHides = 0;
   const hidden = () => { hostHides++; };
