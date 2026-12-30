@@ -111,6 +111,7 @@ fn main() { unsafe {
             if resizing{let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);point=POINT{x:rect.right-2,y:rect.bottom-2};ScreenToClient(target,&mut point);}
             ClientToScreen(target,&mut point);
             if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
+            let focus_point=if drag&&message.wParam!=0{let mut p=POINT{x:20,y:17};ClientToScreen(target,&mut p);Some(p)}else{None};
             SetThreadDpiAwarenessContext(previous);
             let target_id=target as usize;
             std::thread::spawn(move||{
@@ -126,6 +127,10 @@ fn main() { unsafe {
                     event.Anonymous.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
                     assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
                 }
+                // A newly launched UI can be on top while Windows still
+                // denies foreground activation. Focus its EMPTY tab strip
+                // before measuring caption movement, away from the handle.
+                if let Some(p)=focus_point{move_pointer(p.x,p.y);button(MOUSEEVENTF_LEFTDOWN);button(MOUSEEVENTF_LEFTUP);std::thread::sleep(std::time::Duration::from_millis(150));}
                 move_pointer(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));
                 let hit=GetAncestor(WindowFromPoint(point),GA_ROOT) as usize;
                 button(MOUSEEVENTF_LEFTDOWN);

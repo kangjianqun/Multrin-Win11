@@ -100,17 +100,17 @@ jobs:
       - name: Check independent hosting after actual Electron termination
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs
 
-      - name: Check mixed DPI hosting without changing software awareness
-        run: |
-          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=unaware,system
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=per-monitor,unaware-gdi
-
       - name: Check one title bar, fixed sizing, limits and native scrolling
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --sizing-pair=fixed,bounded
 
       - name: Check game drag-only size limits, failed attachment retry and real mouse input
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --sizing-pair=edge-bounded,drag-bounded
+
+      - name: Check mixed DPI hosting without changing software awareness
+        run: |
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=unaware,system
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=per-monitor,unaware-gdi
 
       - name: Build Windows x64 installer
         if: inputs.installer
