@@ -1,6 +1,6 @@
 use super::*;
 use std::{cell::RefCell, collections::HashMap, mem::zeroed, ptr::{null, null_mut}, process::{Child, Command as Process}, time::{Duration, Instant}};
-use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW},
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
@@ -33,6 +33,12 @@ unsafe fn valid(id: &Identity) -> bool {
         !id.stamp.is_empty() && stamp(pid) == id.stamp
 }
 unsafe fn prop(window: HWND, tag: &str) -> usize { GetPropW(window, wide(tag).as_ptr()) as usize }
+unsafe fn writer_alive(window:HWND)->bool {
+    let pid=prop(window,WRITER_TAG) as u32;if pid==0{return false;}
+    let process=OpenProcess(PROCESS_SYNCHRONIZE,0,pid);
+    if process.is_null(){return GetLastError()!=ERROR_INVALID_PARAMETER;}
+    let alive=WaitForSingleObject(process,0)!=0;CloseHandle(process);alive
+}
 unsafe fn position(window: HWND, parent: HWND, x:i32, y:i32, width:i32, height:i32, flags:u32) {
     let mut rect:RECT=zeroed(); GetWindowRect(window,&mut rect);
     let mut origin=windows_sys::Win32::Foundation::POINT{x:rect.left,y:rect.top}; ScreenToClient(parent,&mut origin);
@@ -141,14 +147,7 @@ impl Host {
         output(json!({"version":VERSION,"session":self.session,"event":"recovering"}));
     }
     unsafe fn has_writer(&self) -> bool {
-        for surface in self.surfaces.values() {
-            let pid = prop(surface.window, WRITER_TAG) as u32;
-            if pid == 0 { continue; }
-            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-            if process.is_null() { continue; }
-            let alive = WaitForSingleObject(process, 0) != 0; CloseHandle(process);
-            if alive { return true; }
-        } false
+        self.surfaces.values().any(|surface|writer_alive(surface.window))
     }
     unsafe fn tick(&mut self) {
         if WaitForSingleObject(self.parent, 0) == 0 || self.view.as_ref().is_some_and(|view| !valid(view)) { self.seal(); }
@@ -201,7 +200,7 @@ impl Host {
             Command::DestroySurface { surface, token } => {
                 let id = hwnd(&surface)? as usize;
                 let surface = self.surfaces.get(&id).ok_or("unknown-surface")?;
-                if surface.token != token || !GetWindow(surface.window, GW_CHILD).is_null() || self.has_writer() { return Err("surface-still-in-use"); }
+                if surface.token != token || !GetWindow(surface.window, GW_CHILD).is_null() || writer_alive(surface.window) { return Err("surface-still-in-use"); }
                 if DestroyWindow(surface.window) == 0 { return Err("destroy-surface-failed"); } self.surfaces.remove(&id);
                 Ok(json!(true))
             }

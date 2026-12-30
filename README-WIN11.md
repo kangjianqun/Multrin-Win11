@@ -18,7 +18,7 @@
 
 ## 本轮代码与构建
 
-**新增源码，尚未发布**：[真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。正常操作的 Windows 探针通过，宿主异常退出恢复未通过，默认关闭；当前安装包不包含这个入口。本轮没有构建新安装包。
+**新增源码，尚未发布**：[真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)，使用独立 Rust 进程承载顶层窗口与标签容器。[Windows 检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52668952847) 已通过正常操作、正常关闭，以及实际结束 Electron 界面后的原窗口与新弹窗恢复。实验开关默认关闭，切回兼容模式需关闭开关并重启；原生承载进程自身被强制结束仍可能丢失窗口。本轮没有生成安装包，当前发布版不包含此入口。
 
 **1.3.1-win11.14 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
 
@@ -34,7 +34,7 @@ Windows Actions 通过 14 组共 130 项回归、2 项真实界面依赖检查�
 
 ## 本地检查与构建
 
-源码工具链为 Node 24（至少 24.15.0）、npm 12.2.3、Python 3.11 和 Visual Studio 2022 C++ 工具；锁文件统一为 package-lock.json。原生模块仍通过 `scripts/rebuild-native.js` 重建。只读 Rust 原型使用 1.101.0，尚不参与安装包。
+源码工具链为 Node 24（至少 24.15.0）、npm 12.2.3、Python 3.11、Visual Studio 2022 C++ 工具和 Rust 1.101.0；锁文件统一为 package-lock.json。原生模块仍通过 `scripts/rebuild-native.js` 重建。只读 Rust 服务原型不参与安装包；新增的独立原生承载程序在实验模式使用，并已加入后续安装包的构建与资源配置。
 
 安装依赖与检查源码：
 
@@ -45,7 +45,7 @@ npm run test:renderer
 npm run typecheck
 ```
 
-Windows 上运行应用前，另外执行 `npm rebuild electron uiohook-napi` 和 `npm run rebuild`。
+Windows 上运行应用前，另外执行 `npm rebuild electron uiohook-napi` 和 `npm run rebuild`。使用实验嵌入模式，还需执行 `npm run build:host`；仅编译源码可使用 `npm run build`，不会生成安装包。
 
 需要生成安装版时，在 Windows x64 工程目录执行：
 
