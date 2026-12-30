@@ -14,63 +14,13 @@ import {
   StyledInput,
 } from './style';
 import { shadeBlendConvert } from '../../utils';
-import { remote } from 'electron';
+import { ipcRenderer } from '~/renderer/desktop';
 
 const removeTab = (tab: Tab) => () => {
   tab.close();
 };
 
-const onContextMenu = (tab: Tab) => () => {
-  const tabs = store.tabsStore.tabs.filter((item) => !item.isHidden && !item.isClosing)
-    .slice().sort((a, b) => a.position - b.position);
-
-  const menu = remote.Menu.buildFromTemplate([
-    { label: '隐藏标签', click: () => store.tabsStore.hideTab(tab) },
-    {
-      label: 'Edit title',
-      click: () => {
-        tab.inputVisible = true;
-      },
-    },
-    {
-      type: 'separator',
-    },
-    {
-      label: 'Close tab',
-      click: () => {
-        tab.close();
-      },
-    },
-    {
-      label: 'Close other tabs',
-      click: () => {
-        for (const t of tabs) {
-          if (t !== tab) {
-            t.close();
-          }
-        }
-      },
-    },
-    {
-      label: 'Close tabs from left',
-      click: () => {
-        for (let i = tabs.indexOf(tab) - 1; i >= 0; i--) {
-          tabs[i].close();
-        }
-      },
-    },
-    {
-      label: 'Close tabs from right',
-      click: () => {
-        for (let i = tabs.length - 1; i > tabs.indexOf(tab); i--) {
-          tabs[i].close();
-        }
-      },
-    },
-  ]);
-
-  menu.popup();
-};
+const onContextMenu = (tab: Tab) => () => ipcRenderer.send('show-tab-menu', tab.id);
 
 const onCloseMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
   e.stopPropagation();
@@ -128,10 +78,10 @@ const onDragOver = (tab: Tab) => () => {
 
 const Content = observer(({ tab }: { tab: Tab }) => {
   return (
-    <StyledContent collapsed={tab.isExpanded}>
+    <StyledContent $collapsed={tab.isExpanded}>
       {tab.favicon !== '' && (
         <StyledIcon
-          isIconSet={tab.favicon !== ''}
+          $isIconSet={tab.favicon !== ''}
           style={{ backgroundImage: `url(${tab.favicon})` }}
         />
       )}
@@ -143,7 +93,7 @@ const Content = observer(({ tab }: { tab: Tab }) => {
         style={{ display: tab.inputVisible ? 'block' : 'none' }}
       ></StyledInput>
       <StyledTitle
-        isIcon={tab.isIconSet}
+        $isIcon={tab.isIconSet}
         style={{
           color: store.foreground,
         }}
@@ -160,19 +110,19 @@ const Close = observer(({ tab }: { tab: Tab }) => {
       onMouseDown={onCloseMouseDown}
       onPointerDown={onCloseMouseDown}
       onClick={removeTab(tab)}
-      visible={tab.isExpanded}
+      $visible={tab.isExpanded}
     />
   );
 });
 
 const Border = observer(({ tab }: { tab: Tab }) => {
-  return <StyledBorder visible={tab.borderVisible} />;
+  return <StyledBorder $visible={tab.borderVisible} />;
 });
 
 const Overlay = observer(({ tab }: { tab: Tab }) => {
   return (
     <StyledOverlay
-      hovered={tab.isHovered}
+      $hovered={tab.isHovered}
       style={{
         backgroundColor: tab.isSelected
           ? shadeBlendConvert(
@@ -192,13 +142,13 @@ export default observer(({ tab }: { tab: Tab }) => {
   return (
     <StyledTab
       onDragOver={onDragOver(tab)}
-      selected={tab.isSelected}
-      hovered={tab.isHovered}
+      $selected={tab.isSelected}
+      $hovered={tab.isHovered}
       onContextMenu={onContextMenu(tab)}
       onPointerDown={onPointerDown(tab)}
       onMouseEnter={onMouseEnter(tab)}
       onMouseLeave={onMouseLeave}
-      isClosing={tab.isClosing}
+      $isClosing={tab.isClosing}
       ref={tab.ref}
       style={{
         zIndex: tab.isDragging ? 3 : tab.isSelected ? 2 : 1,

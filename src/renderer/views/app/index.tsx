@@ -1,11 +1,10 @@
 import * as React from 'react';
-import * as ReactDOM from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { configure } from 'mobx';
+configure({ enforceActions: 'never' });
 
 import { App } from './components/App';
 import { fonts } from '../../constants';
-import { ipcRenderer } from 'electron';
-
-ipcRenderer.setMaxListeners(0);
 
 const styleElement = document.createElement('style');
 
@@ -32,4 +31,4 @@ styleElement.textContent = `
 
 document.head.appendChild(styleElement);
 
-ReactDOM.render(<App />, document.getElementById('app'));
+createRoot(document.getElementById('app')!).render(<App />);

@@ -1,45 +1,35 @@
-import { observable, computed } from 'mobx';
+import { observable, computed, makeObservable } from 'mobx';
 import * as React from 'react';
-import { ipcRenderer } from 'electron';
+import { ipcRenderer } from '~/renderer/desktop';
 
 import store from '~/renderer/views/app/store';
 import {
   TABS_PADDING,
   TAB_ANIMATION_DURATION,
 } from '~/renderer/views/app/constants';
-import { getColorBrightness } from '../utils';
 import { colors } from '~/renderer/constants';
 
 let pos = 0;
 
 export class Tab {
-  @observable
   public id: number;
 
-  @observable
   public isDragging = false;
 
-  @observable
   public title = 'New tab';
 
-  @observable
   public favicon = '';
 
-  @observable
   public width = 0;
 
-  @observable
   public position = pos++;
 
-  @observable
   public background: string = colors.teal['500'];
 
-  @observable
   public _inputVisible = false;
 
   public left = 0;
   public tempPosition = this.position;
-  @observable
   public isHidden = false;
 
   public isClosing = false;
@@ -48,7 +38,6 @@ export class Tab {
   public removeTimeout: any;
   public customTitle = false;
 
-  @computed
   public get inputVisible() {
     return this._inputVisible;
   }
@@ -67,17 +56,14 @@ export class Tab {
     }
   }
 
-  @computed
   public get isSelected() {
     return store.tabsStore.selectedTabId === this.id;
   }
 
-  @computed
   public get isHovered() {
     return store.tabsStore.hoveredTabId === this.id;
   }
 
-  @computed
   public get borderVisible() {
     const { nextTab } = this;
 
@@ -92,22 +78,27 @@ export class Tab {
     return true;
   }
 
-  @computed
   public get isExpanded() {
     return this.isHovered || this.isSelected || !store.tabsStore.scrollable;
   }
 
-  @computed
   public get isIconSet() {
     return this.favicon !== '';
   }
 
-  public constructor(id: number, title: string, icon: Buffer, active = true) {
+  public constructor(id: number, title: string, icon: Uint8Array, active = true) {
     this.id = id;
     this.title = title;
-    if (icon && icon.length) this.favicon = URL.createObjectURL(new Blob([icon]));
+    this.setIcon(icon);
 
     if (active) this.select();
+
+    makeObservable(this, { id: observable, isDragging: observable, title: observable, favicon: observable, width: observable, position: observable, background: observable, _inputVisible: observable, isHidden: observable, inputVisible: computed, isSelected: computed, isHovered: computed, borderVisible: computed, isExpanded: computed, isIconSet: computed });
+  }
+
+  public setIcon(icon: Uint8Array) {
+    if (this.favicon) URL.revokeObjectURL(this.favicon);
+    this.favicon = icon?.length ? URL.createObjectURL(new Blob([new Uint8Array(icon)])) : '';
   }
 
   public get nextTab() {

@@ -1,7 +1,15 @@
 name: Build Windows installer
 
 on:
+  push:
+    branches: ['build/win11.14']
+    paths: ['.github/build-request.json']
   workflow_dispatch:
+    inputs:
+      installer:
+        description: 'Generate installer (disable for code/native validation only)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -13,7 +21,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -22,12 +30,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Keep the legacy native modules on their original Node/Electron ABI.
-      # The action itself runs on GitHub's current action runtime.
-      - name: Set up legacy application toolchain
+      - name: Set up application toolchain
         uses: actions/setup-node@v7
         with:
-          node-version: '12.22.12'
+          node-version: '24'
           package-manager-cache: false
 
       - name: Set up Python for native modules
@@ -35,52 +41,68 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Update npm native build toolchain
+      - name: Set up locked package manager
         run: |
-          $nodeDirectory = Split-Path (Get-Command node).Source
-          $npmArchive = Join-Path $env:RUNNER_TEMP 'npm-8.19.4.tgz'
-          Invoke-WebRequest 'https://registry.npmjs.org/npm/-/npm-8.19.4.tgz' -OutFile $npmArchive
-          $npmDirectory = Join-Path $nodeDirectory 'node_modules/npm'
-          Remove-Item $npmDirectory -Recurse -Force
-          New-Item -ItemType Directory -Path $npmDirectory | Out-Null
-          tar -xzf $npmArchive -C $npmDirectory --strip-components=1
+          npm install --global npm@12.2.3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $gyp = Join-Path $nodeDirectory 'node_modules/npm/node_modules/node-gyp/bin/node-gyp.js'
-          "npm_config_node_gyp=$gyp" >> $env:GITHUB_ENV
           "npm_config_msvs_version=2022" >> $env:GITHUB_ENV
           npm --version
-          node $gyp --version
 
       - name: Install locked dependencies
         run: |
-          npm install --global yarn@1.22.22
+          npm ci --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          yarn install --frozen-lockfile --non-interactive --network-timeout 120000
+          npm rebuild electron uiohook-napi
 
       - name: Rebuild native modules for Electron
-        run: yarn rebuild
+        run: npm run rebuild
 
       - name: Load native modules in Electron
         run: |
           $env:ELECTRON_RUN_AS_NODE = '1'
-          .\node_modules\.bin\electron.cmd -e "require('iohook'); require('node-window-manager'); require('extract-file-icon'); console.log('Native dependencies loaded successfully'); process.exit(0)"
+          .\node_modules\.bin\electron.cmd -e "require('uiohook-napi'); require('node-window-manager'); console.log('Native dependencies loaded successfully'); process.exit(0)"
 
       - name: Run regression tests
-        run: yarn test
+        run: npm test
+
+      - name: Typecheck and compile source
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:renderer
 
       - name: Check native window shell policy
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs
 
+      - name: Check independent read-only Win32 prototype
+        working-directory: native/window-service
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location ../..
+          .\node_modules\.bin\electron.cmd scripts/test-window-service.cjs
+
+      - name: Check real application before packaging
+        run: node scripts/test-installed-app.cjs --source
+
       - name: Build Windows x64 installer
-        run: yarn package-win-local
+        if: github.event_name == 'push' || inputs.installer
+        run: npm run package-win-local
 
       - name: Check packaged recovery watchdog
+        if: github.event_name == 'push' || inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
 
       - name: Check packaged application entry and actual visibility
+        if: github.event_name == 'push' || inputs.installer
         run: node scripts/test-installed-app.cjs
 
       - name: Upload Windows downloads
+        if: github.event_name == 'push' || inputs.installer
         uses: actions/upload-artifact@v7
         with:
           name: Multrin-Win11-x64
@@ -90,6 +112,7 @@ jobs:
           retention-days: 14
 
       - name: Write download instructions
+        if: github.event_name == 'push' || inputs.installer
         shell: pwsh
         run: |
           @'

@@ -1,5 +1,5 @@
-// Build the legacy N-API modules explicitly; old electron-builder can silently
-// skip their nested npm lifecycle scripts with current npm versions.
+// Build patched legacy N-API modules explicitly after installing without scripts.
+// extract-file-icon remains a transitive, eagerly loaded NWM dependency for now.
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -9,7 +9,6 @@ if (process.platform !== 'win32' || process.arch !== 'x64') {
 }
 const candidates = [
   process.env.npm_config_node_gyp,
-  path.join(path.dirname(process.execPath), 'node_modules/npm/node_modules/node-gyp/bin/node-gyp.js'),
 ];
 let gyp = candidates.find(candidate => candidate && fs.existsSync(candidate));
 if (!gyp) {
@@ -23,7 +22,7 @@ for (const name of ['extract-file-icon', 'node-window-manager']) {
   console.log('Building native module:', name, 'for Electron', electronVersion);
   const result = spawnSync(process.execPath, [
     gyp, 'rebuild', '--directory=' + directory,
-    '--target=' + electronVersion, '--arch=x64', '--force-process-config',
+    '--target=' + electronVersion, '--arch=x64',
     '--dist-url=https://electronjs.org/headers',
   ], { stdio: 'inherit', env: { ...process.env, npm_config_runtime: 'electron' } });
   if (result.error) throw result.error;

@@ -1,3 +1,4 @@
+import { emitRendererEvent } from './renderer-events';
 import { ipcMain } from 'electron';
 import { promises } from 'fs';
 import { dirname } from 'path';
@@ -23,7 +24,7 @@ export class Settings extends EventEmitter {
     for (const window of appWindows) {
       for (const target of [window, window.menu]) {
         if (!target || target.isDestroyed() || target.webContents.isDestroyed() || target.webContents.id === except) continue;
-        target.webContents.send('update-settings', this.object);
+        emitRendererEvent(target.webContents, 'update-settings', this.object);
       }
     }
   }
@@ -39,10 +40,6 @@ export class Settings extends EventEmitter {
         this.broadcast(e.sender.id);
         this.addToQueue();
       } catch (error) { console.error('Cannot read settings update:', error); }
-    });
-    ipcMain.on('get-settings', e => {
-      if (!this.loaded) this.once('load', () => { e.returnValue = this.object; });
-      else e.returnValue = this.object;
     });
     this.load();
   }

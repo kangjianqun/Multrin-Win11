@@ -1,38 +1,26 @@
-import { observable, computed } from 'mobx';
+import { observable, computed, makeObservable } from 'mobx';
 import { TabsStore } from './tabs';
 
-import { ipcRenderer, remote } from 'electron';
-import { getPath } from '~/shared/utils/paths';
+import { ipcRenderer, bootstrap } from '~/renderer/desktop';
 
 export class Store {
   public tabsStore = new TabsStore();
 
-  @observable
   public isFullscreen = false;
 
-  @observable
   public attachmentError = '';
 
-  @observable
-  public updateInfo = {
-    available: false,
-    version: '',
-  };
-
-  @computed
   public get background() {
     return this.settings.dark ? '#212121' : '#fff';
   }
 
-  @computed
   public get foreground() {
     return this.settings.dark ? '#fff' : '#000';
   }
 
-  public windowId = remote.getCurrentWindow().id;
+  public windowId = 0;
 
-  @observable
-  public settings: any = {};
+  public settings = { dark: false, bossKey: 'Control+L' };
 
   public mouse = {
     x: 0,
@@ -47,18 +35,14 @@ export class Store {
       this.isFullscreen = fullscreen;
     });
 
-    ipcRenderer.on('update-available', (e, version: string) => {
-      this.updateInfo.version = version;
-      this.updateInfo.available = true;
-    });
-
-    ipcRenderer.send('update-check');
-
-    this.settings = ipcRenderer.sendSync('get-settings');
+    bootstrap.then(state => { this.windowId = state.hostId; this.settings = state.settings; })
+      .catch(error => { this.attachmentError = error.message; });
 
     ipcRenderer.on('update-settings', (e, s) => {
       this.settings = { ...this.settings, ...s };
     });
+
+    makeObservable(this, { windowId: observable, isFullscreen: observable, attachmentError: observable, background: computed, foreground: computed, settings: observable });
   }
 }
 

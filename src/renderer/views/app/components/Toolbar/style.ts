@@ -1,7 +1,11 @@
 import styled from 'styled-components';
-
 import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
-import { platform } from 'os';
+
+export const AttachmentErrorButton = styled.button`
+  -webkit-app-region: no-drag;
+  flex-shrink: 0;
+`;
+
 
 export const StyledToolbar = styled.div`
   -webkit-app-region: drag;
@@ -13,7 +17,7 @@ export const StyledToolbar = styled.div`
   width: 100%;
   height: ${TOOLBAR_HEIGHT}px;
 
-  padding-left: ${platform() === 'darwin' ? 78 : 0}px;
+  padding-left: 0;
 `;
 
 export const WindowDragHandle = styled.div`

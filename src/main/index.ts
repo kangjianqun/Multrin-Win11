@@ -1,8 +1,11 @@
+import { InputMonitor } from './input-monitor';
+import { uIOhook } from 'uiohook-napi';
+import { emitRendererEvent } from './renderer-events';
+import { registerDesktopIpc } from './desktop-ipc';
 import { ipcMain, app, Menu, webContents, globalShortcut, dialog, Tray, nativeImage } from 'electron';
 import { resolve } from 'path';
 import { platform, homedir } from 'os';
 import { AppWindow } from './windows/app';
-import { autoUpdater } from 'electron-updater';
 import { Settings } from './settings';
 import { BossKey } from './boss-key';
 import { BossKeyRecording } from './boss-key-recording';
@@ -14,7 +17,6 @@ import { verifyInstalledApp } from './verify-installed-app';
 
 app.name = 'Multrin';
 
-ipcMain.setMaxListeners(0);
 
 const verifyMode = app.commandLine && app.commandLine.hasSwitch('verify-window-control');
 const dataPath = verifyMode ? resolve(app.getPath('temp'), `multrin-verify-${process.pid}`) : resolve(homedir(), '.multrin');
@@ -23,7 +25,7 @@ app.setPath('userData', dataPath);
 
 const helperScript = app.isPackaged ? resolve(process.resourcesPath, 'window-recovery.cjs') :
   resolve(app.getAppPath(), 'scripts/window-recovery.cjs');
-// require.resolve() in a webpack bundle is a module ID, not a Node filename.
+// Worker processes need an on-disk filename, independent of bundler internals.
 const helperModule = resolve(app.getAppPath(), 'node_modules/node-window-manager/dist/index.js');
 export const windowRecovery = new WindowRecovery(resolve(dataPath, 'recovery'),
   helperScript, helperModule,
@@ -36,7 +38,7 @@ let tray: Tray;
 const report = (error: Error) => {
   windowRecovery.log(error.stack || error.message); console.error(error);
   for (const window of appWindows) if (!window.isDestroyed()) {
-    window.webContents.send('attachment-error', `隐藏／还原未完成：${error.message}`);
+    emitRendererEvent(window.webContents, 'attachment-error', `隐藏／还原未完成：${error.message}`);
   }
   if (tray && typeof tray.displayBalloon === 'function') tray.displayBalloon({
     title: 'Multrin 窗口操作未完成', content: '请重试。错误详情已记录到 .multrin/recovery/recovery.log。',
@@ -62,7 +64,7 @@ if (!gotTheLock) {
 
 export const settings = new Settings();
 
-export const iohook = require('iohook');
+export const iohook = new InputMonitor(uIOhook);
 
 app.on('ready', () => {
   if (!gotTheLock) return;
@@ -128,7 +130,7 @@ app.on('ready', () => {
   ipcMain.on('end-boss-key-recording', event => { event.returnValue = keyRecording.end(event.sender); });
   const initializeBossKey = () => {
     const result = bossKey.setAccelerator(settings.object.bossKey || 'Control+L');
-    if (!result.ok) dialog.showErrorBox('老板键注册失败', '请在三点菜单的老板键设置中更换快捷键。');
+    if (!result.ok) dialog.showErrorBox('老板键注册失败', `${result.error}\n请在三点菜单的老板键设置中更换快捷键。`);
   };
   if (!verifyMode) {
     if (settings.isLoaded) initializeBossKey();
@@ -140,25 +142,14 @@ app.on('ready', () => {
     if (result.ok) settings.setBossKey(result.accelerator);
     event.returnValue = result;
   });
+  const disposeDesktopIpc = registerDesktopIpc({ hosts: () => appWindows, settings,
+    visibility: () => visibilityController });
   app.once('will-quit', () => {
+    disposeDesktopIpc();
     keyRecording.end(); bossKey.dispose(); windowExecutor.close();
     iohook.removeListener('mousedown', noteInput); iohook.removeListener('keydown', noteInput);
+    iohook.stop();
     if (tray) tray.destroy();
-  });
-
-  autoUpdater.on('update-downloaded', ({ version }) => {
-    for (const w of appWindows) {
-      w.webContents.send('update-available', version);
-    }
-  });
-
-  ipcMain.on('update-install', () => {
-    autoUpdater.quitAndInstall();
-  });
-
-  ipcMain.on('update-check', () => {
-    // Local fork: never download/install an upstream Multrin build.
-    // Enable updates only after a release feed for this fork is configured.
   });
 
   if (verifyMode) {
@@ -173,7 +164,5 @@ app.on('ready', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (platform() !== 'darwin') {
-    app.quit();
-  }
+  app.quit();
 });

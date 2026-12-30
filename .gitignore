@@ -16,3 +16,6 @@ screenshots/screen1.gif
 
 # Local diagnostics and scratch files.
 work/
+
+# Standalone native prototype build outputs.
+native/window-service/target/

@@ -1,16 +1,13 @@
-import { Window } from 'node-window-manager';
+import { LegacyWindowDriver } from './window-drivers/legacy';
+import type { WindowDriver } from './window-drivers/driver';
+import { RecoveryWindow } from '../shared/window/protocol';
 import { AppWindow } from './windows/app';
 import { iohook, windowRecovery, windowExecutor } from '.';
-import { release } from 'os';
 
-const shellAddon: any = process.platform === 'win32' ? require('node-window-manager').addon : null;
 const HOSTED_SHELL_STYLE = 0x80; // WS_EX_TOOLWINDOW, without WS_EX_APPWINDOW
 
-const CAN_USE_GETTITLE =
-  process.platform !== 'darwin' ||
-  (process.platform === 'darwin' && !release().startsWith('19'));
-
-export class ProcessWindow extends Window {
+export class ProcessWindow {
+  private readonly driver: WindowDriver;
   public resizable = false;
   public maximizable = false;
   public minimizable = false;
@@ -30,8 +27,8 @@ export class ProcessWindow extends Window {
   private initialShellStyle: number;
   private initialOwner = 0;
   private hosted = false;
-  private entry: any;
-  private family: any[] = [];
+  private entry: RecoveryWindow;
+  private family: RecoveryWindow[] = [];
   private bossManaged = false;
   private parked = false;
   private visibilitySequence = 0;
@@ -47,7 +44,7 @@ export class ProcessWindow extends Window {
   }
 
   public constructor(handle: any, appWindow: AppWindow) {
-    super(handle);
+    this.driver = new LegacyWindowDriver(handle, windowExecutor);
 
     this.lastBounds = this.getBounds();
     this.initialBounds = this.getBounds();
@@ -55,25 +52,32 @@ export class ProcessWindow extends Window {
     this.parentWindow = appWindow;
   }
 
+  public get id() { return this.driver.id; }
+  public get processId() { return this.driver.processId; }
+  public get path() { return this.driver.path; }
+  public getBounds() { return this.driver.getBounds(); }
+  public getMonitor() { return this.driver.getMonitor(); }
+  public isWindow() { return this.driver.isWindow(); }
+  public isVisible() { return this.driver.isVisible(); }
+  public setBounds(bounds: any) { return this.driver.setBounds(bounds); }
+  public setOwner(owner: number) { return this.driver.setOwner(owner); }
+  public setOpacity(opacity: number) { return this.driver.setOpacity(opacity); }
+  public toggleTransparency(enabled: boolean) { return this.driver.toggleTransparency(enabled); }
+  public bringToTop() { return this.driver.bringToTop(); }
+
   public attachToHost() {
     if (process.platform !== 'win32') return;
-    if (!shellAddon || !shellAddon.getWindowShellStyle || !shellAddon.setWindowShellStyle || !shellAddon.showHostedWindowAsync) {
-      throw new Error('Window shell support missing; rebuild native modules');
-    }
     if (this.hosted) return;
-    this.initialShellStyle = shellAddon.getWindowShellStyle(this.id);
-    this.initialOwner = shellAddon.getWindowOwner(this.id) || 0;
     // Persist recovery information BEFORE changing or hiding an external app.
-    this.entry = { id: this.id, processId: this.processId,
-      stamp: shellAddon.getProcessStamp(this.processId),
-      owner: this.initialOwner, host: this.parentWindow.getHandle(),
-      shellStyle: this.initialShellStyle, bounds: shellAddon.getWindowBounds(this.id) };
+    this.entry = this.driver.captureRegistration(this.parentWindow.getHandle());
+    this.initialShellStyle = this.entry.shellStyle;
+    this.initialOwner = this.entry.owner;
     if (!this.entry.stamp) throw new Error('Cannot identify window process');
     windowRecovery.track(this.entry);
     this.hosted = true;
     // The taskbar style refresh may hide/show the incoming window. Finish it
     // BEFORE assigning Multrin as owner, so it cannot disturb the host group.
-    shellAddon.setWindowShellStyle(this.id, HOSTED_SHELL_STYLE);
+    this.driver.setShellStyle(HOSTED_SHELL_STYLE);
     this.setOwner(this.parentWindow.getHandle());
   }
 
@@ -85,19 +89,19 @@ export class ProcessWindow extends Window {
       }
       // Do not depend on the host still existing when a delayed drag ends.
       if (process.platform === 'win32') {
-        super.hide();
+        this.driver.hide();
         this.setOwner(this.initialOwner || null);
         if (this.hosted) {
           this.hosted = false;
-          try { shellAddon.setWindowShellStyle(this.id, this.initialShellStyle); }
+          try { this.driver.setShellStyle(this.initialShellStyle); }
           catch (error) { console.error('Cannot restore taskbar style:', error); }
         }
       }
       this.setBounds({ width: this.initialBounds.width, height: this.initialBounds.height });
       this.show();
-      if (process.platform === 'win32' && shellAddon.showHostedWindowAsync) {
+      if (process.platform === 'win32') {
         // Supersede any queued boss-hide request when detaching during a transition.
-        shellAddon.showHostedWindowAsync(this.id, true);
+        this.driver.showAsync(true);
       }
       windowRecovery.forget(this.id);
       return Promise.resolve();
@@ -126,6 +130,7 @@ export class ProcessWindow extends Window {
             !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
             !!this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this));
         }
+        return undefined;
       }).catch(error => windowRecovery.log(`tab restore failed: ${error.message}`));
       return;
     }
@@ -135,7 +140,7 @@ export class ProcessWindow extends Window {
     }
     // A normally parked tab is still a visible native window. Reusing it
     // avoids the native show/restore transition on every tab switch.
-    if (!super.isVisible()) super.show();
+    if (!this.driver.isVisible()) this.driver.show();
     if (this.hosted && this.entry) {
       const sequence = ++this.visibilitySequence;
       this.activateForRestore(() => sequence === this.visibilitySequence && !this.releasing && !this.released &&
@@ -169,7 +174,7 @@ export class ProcessWindow extends Window {
     }
     // Alpha=0 leaves WS_VISIBLE set: it is not a real window hide.
     // Preserve ownership so restoring the host cannot detach this app.
-    super.hide();
+    this.driver.hide();
   }
 
   public setBossVisibility(visible: boolean, refreshFamily = false): Promise<void> {
@@ -183,7 +188,7 @@ export class ProcessWindow extends Window {
     }
     if (!this.entry || !this.isWindow() || this.releasing || this.released) return;
     if (!visible && (!this.bossManaged || refreshFamily)) {
-      const collected = await windowExecutor.run({ type: 'collect', entry: this.entry });
+      const collected = await this.driver.execute({ type: 'collect', entry: this.entry });
       if (!Array.isArray(collected)) throw new Error('窗口身份已改变，请重新添加窗口');
       this.family = collected.map(member => {
         const previous = this.family.find(old => old.id === member.id && old.processId === member.processId && old.stamp === member.stamp);
@@ -199,9 +204,9 @@ export class ProcessWindow extends Window {
       const area = this.parentWindow.getContentArea();
       const scale = this.getMonitor().getScaleFactor();
       bounds = {};
-      for (const key of ['x', 'y', 'width', 'height']) bounds[key] = Math.floor(area[key] * scale);
+      for (const key of ['x', 'y', 'width', 'height'] as const) bounds[key] = Math.floor(area[key] * scale);
     }
-    const result = await windowExecutor.run({ type: 'visibility', entry: this.entry, family: this.family,
+    const result = await this.driver.execute({ type: 'visibility', entry: this.entry, family: this.family,
       visible, opaque: visible && this.parked, bounds });
     if (!result || result.gone || result.visible !== visible) throw new Error('窗口显隐结果无效，请重新添加窗口');
     this.lastVisibility = visible;
@@ -210,7 +215,7 @@ export class ProcessWindow extends Window {
 
   public activateForRestore(current?: () => boolean) {
     if (this.releasing || this.released) return Promise.resolve(false);
-    return windowExecutor.run({ type: 'activate', entry: this.entry, family: this.family }, current);
+    return this.driver.execute({ type: 'activate', entry: this.entry, family: this.family }, current);
   }
 
   public releaseForExit() {
@@ -219,7 +224,7 @@ export class ProcessWindow extends Window {
     return this.enqueue(async () => {
       try {
         if (!this.entry || this.released) return;
-        const result = await windowExecutor.run({ type: 'release', entry: this.entry, family: this.family });
+        const result = await this.driver.execute({ type: 'release', entry: this.entry, family: this.family });
         if (result !== true && !(result && result.gone)) throw new Error('窗口释放未确认');
         this.hosted = false; this.released = true;
         windowRecovery.forget(this.id);
@@ -228,7 +233,6 @@ export class ProcessWindow extends Window {
   }
 
   public getTitle() {
-    if (CAN_USE_GETTITLE) return super.getTitle();
-    return '';
+    return this.driver.getTitle();
   }
 }

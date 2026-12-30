@@ -22,6 +22,7 @@ function fixture(contents = '{}') {
   const dead = { isDestroyed: () => true, get webContents() { throw Error('destroyed target'); } };
   const exported = {};
   vm.runInNewContext(code, { exports: exported, console: { error: (...args) => errors.push(args) }, require(name) {
+    if (name === './renderer-events') return { emitRendererEvent: (target, ...args) => target.send(...args) };
     if (name === 'electron') return { ipcMain: ipc };
     if (name === 'fs') return { promises: io };
     if (name === 'path') return path;

@@ -7,8 +7,8 @@ const store = { tabsStore: {
   removeTab(tab) { this.tabs = this.tabs.filter(item => item !== tab); },
 } };
 const modules = {
-  mobx: { observable() {}, computed() {} }, react: { createRef: () => ({ current: null }) },
-  electron: { ipcRenderer: { send: (...args) => messages.push(args) } },
+  mobx: { observable() {}, makeObservable() {}, computed() {} }, react: { createRef: () => ({ current: null }) },
+  '~/renderer/desktop': { ipcRenderer: { send: (...args) => messages.push(args) } },
   '~/renderer/views/app/store': { default: store },
   '~/renderer/views/app/constants': { TABS_PADDING: 8, TAB_ANIMATION_DURATION: 0.2 },
   '../utils': {}, '~/renderer/constants': { colors: { teal: { 500: '#008080' } } },
@@ -88,6 +88,13 @@ class NativeWindow {
   hide() { this.nativeVisible = false; }
 }
 let shellStyle = 0x40000, shellWrites = 0;
+const legacyDriverExports = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/window-drivers/legacy.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
+}).outputText, { exports: legacyDriverExports, require(name) {
+  if (name === 'node-window-manager') return { Window: NativeWindow, get addon() { return shellAddon; } };
+  throw Error(name);
+} });
 const shellAddon = {
   getWindowShellStyle: () => shellStyle,
   getProcessStamp: () => "stamp",
@@ -100,6 +107,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
 }).outputText, { exports: nativeExports, process: { platform: 'win32' },
   setTimeout: fn => visibilityTimers.push(fn), Date: { now: () => clock }, require: name => {
+  if (name === './window-drivers/legacy') return legacyDriverExports;
   if (name === 'node-window-manager') return { Window: NativeWindow, addon: shellAddon };
   if (name === '.') return { iohook: hooks, windowExecutor: { async run(command) {
     const target = nativeInstances.get(command.entry.id);
@@ -116,29 +124,29 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
 } });
 const hosted = new nativeExports.ProcessWindow(1, { getBounds() { throw Error('host destroyed'); } });
 hosted.setBounds({ width: 900 }); hosted.detach(true);
-assert.equal(hosted.owner, null); assert.equal(hosted.opacity, 1); assert.equal(hosted.getBounds().width, 400);
+assert.equal(nativeInstances.get(hosted.id).owner, null); assert.equal(nativeInstances.get(hosted.id).opacity, 1); assert.equal(hosted.getBounds().width, 400);
 console.log('PASS explicit detach restores visibility and ownership synchronously');
-hosted.owner = 123; hosted.detach(false); hooks.emit('mouseup');
-assert.equal(hosted.owner, null);
+nativeInstances.get(hosted.id).owner = 123; hosted.detach(false); hooks.emit('mouseup');
+assert.equal(nativeInstances.get(hosted.id).owner, null);
 console.log('PASS delayed detach works even after its host has been destroyed');
 
 // Native visibility must change; alpha=0 alone would fail these assertions.
-hosted.owner = 123;
-hosted.show(); assert.equal(hosted.nativeVisible, true);
-hosted.hide(); assert.equal(hosted.nativeVisible, false);
-assert.equal(hosted.opacity, 1, 'native hide must not merely set alpha to zero');
-assert.equal(hosted.owner, 123, 'hiding must preserve its Multrin owner');
-hosted.show(); assert.equal(hosted.nativeVisible, true); assert.equal(hosted.owner, 123);
+nativeInstances.get(hosted.id).owner = 123;
+hosted.show(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, true);
+hosted.hide(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, false);
+assert.equal(nativeInstances.get(hosted.id).opacity, 1, 'native hide must not merely set alpha to zero');
+assert.equal(nativeInstances.get(hosted.id).owner, 123, 'hiding must preserve its Multrin owner');
+hosted.show(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, true); assert.equal(nativeInstances.get(hosted.id).owner, 123);
 console.log('PASS native hide/show changes visibility and preserves owner across boss-key cycles');
 
-const nativeShows = hosted.showCalls;
+const nativeShows = nativeInstances.get(hosted.id).showCalls;
 hosted.parkForSwitch();
-assert.equal(hosted.nativeVisible, true); assert.equal(hosted.opacity, 0);
-assert.equal(hosted.owner, 123);
-hosted.show(); assert.equal(hosted.opacity, 1);
-assert.equal(hosted.showCalls, nativeShows, 'normal switch must not call native ShowWindow again');
-hosted.hide(); assert.equal(hosted.nativeVisible, false);
-hosted.show(); assert.equal(hosted.showCalls, nativeShows + 1);
+assert.equal(nativeInstances.get(hosted.id).nativeVisible, true); assert.equal(nativeInstances.get(hosted.id).opacity, 0);
+assert.equal(nativeInstances.get(hosted.id).owner, 123);
+hosted.show(); assert.equal(nativeInstances.get(hosted.id).opacity, 1);
+assert.equal(nativeInstances.get(hosted.id).showCalls, nativeShows, 'normal switch must not call native ShowWindow again');
+hosted.hide(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, false);
+hosted.show(); assert.equal(nativeInstances.get(hosted.id).showCalls, nativeShows + 1);
 console.log('PASS ordinary parked tabs avoid native show transitions; full hide still requires native show');
 
 const shellWindow = new nativeExports.ProcessWindow(2, { getHandle: () => 123 });
@@ -146,20 +154,20 @@ shellWindow.bringToTop = () => { throw Error('hosted windows must not use topmos
 shellWindow.attachToHost();
 assert.deepEqual(registrationOperations.filter(item => item[0] === 2).map(item => item[1]), ['style', 'owner']);
 console.log('PASS incoming style refresh completes before assigning the host owner');
-assert.equal(shellWindow.owner, 123);
+assert.equal(nativeInstances.get(shellWindow.id).owner, 123);
 assert.equal(shellStyle, 0x80, 'hosted apps must not force a separate taskbar entry');
 shellWindow.hide();
 // Ordinary switching must never rewrite another process's owner or shell styles.
 const writes = shellWrites;
 shellWindow.show();
-const showCalls = shellWindow.showCalls;
+const showCalls = nativeInstances.get(shellWindow.id).showCalls;
 shellWindow.parkForSwitch(); shellWindow.show();
 assert.equal(shellWrites, writes, 'switching must not rewrite shell flags');
-assert.equal(shellWindow.showCalls, showCalls, 'ordinary switching still avoids native show');
+assert.equal(nativeInstances.get(shellWindow.id).showCalls, showCalls, 'ordinary switching still avoids native show');
 shellWindow.attachToHost(); // Must not overwrite the original flags on reattach.
 await shellWindow.releaseForExit();
 assert.equal(shellStyle, 0x40000, 'detach must restore the original taskbar flags');
-assert.equal(shellWindow.owner, null);
+assert.equal(nativeInstances.get(shellWindow.id).owner, null);
 assert(trackedWindows.some(w => w.id === 2 && w.processId === 102 && w.shellStyle === 0x40000));
 assert(forgottenWindows.includes(2));
 console.log('PASS recovery state is captured at attachment and original flags return on detach');
@@ -176,23 +184,23 @@ let releasedDetach = false;
 const detached = pendingDetach.detach(false).then(() => { releasedDetach = true; });
 await Promise.resolve(); assert.equal(releasedDetach, false);
 hooks.emit('mouseup'); await detached;
-assert.equal(pendingDetach.owner, null); assert(forgottenWindows.includes(7));
+assert.equal(nativeInstances.get(pendingDetach.id).owner, null); assert(forgottenWindows.includes(7));
 console.log('PASS native drag-out detach resolves only after mouse release and confirmed window recovery');
 
 await (async () => {
   shellStyle = 0x40000;
   const bossWindow = new nativeExports.ProcessWindow(4, { getHandle: () => 123, isMinimized: () => false, getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) });
   bossWindow.attachToHost();
-  const beforeWrites = shellWrites, beforeShows = bossWindow.showCalls || 0;
+  const beforeWrites = shellWrites, beforeShows = nativeInstances.get(bossWindow.id).showCalls || 0;
   bossWindow.bringToTop = () => { throw Error('boss restore must not attach input queues'); };
   const hide = bossWindow.setBossVisibility(false);
   tickVisibility(); await hide;
-  assert.equal(bossWindow.nativeVisible, false);
+  assert.equal(nativeInstances.get(bossWindow.id).nativeVisible, false);
   const show = bossWindow.setBossVisibility(true);
   tickVisibility(); await show;
-  assert.equal(bossWindow.nativeVisible, true);
+  assert.equal(nativeInstances.get(bossWindow.id).nativeVisible, true);
   assert.equal(shellWrites, beforeWrites);
-  assert.equal(bossWindow.showCalls || 0, beforeShows);
+  assert.equal(nativeInstances.get(bossWindow.id).showCalls || 0, beforeShows);
   assert.deepEqual(visibilityRequests.slice(-2), [[4, false], [4, true]]);
   console.log('PASS boss hide and restore use asynchronous visibility without style changes or forced activation');
   visibilityResponds = false;
@@ -216,7 +224,7 @@ const staleHide = racing.setBossVisibility(false, true);
 finishCollection();
 await Promise.all([hiding, releasing, staleHide]);
 assert.deepEqual(workerTrace.filter(command => command.entry.id === 5).map(command => command.type), ['collect', 'release']);
-assert.equal(racing.nativeVisible, true);
+assert.equal(nativeInstances.get(racing.id).nativeVisible, true);
 collectGate = null;
 console.log('PASS complete per-window transactions prevent a late hide after release');
 const refreshing = new nativeExports.ProcessWindow(6, parent);

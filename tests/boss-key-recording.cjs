@@ -6,6 +6,7 @@ function load(file) {
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
   }).outputText, { exports: exported, require(name) {
+    if (name === './renderer-events') return { emitRendererEvent: (target, ...args) => target.send(...args) };
     if (name === '../shared/utils/record-shortcut') return load('src/shared/utils/record-shortcut.ts');
     throw Error(name);
   } });

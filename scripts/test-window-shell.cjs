@@ -159,7 +159,7 @@ app.whenReady().then(async () => {
     assert(foreign.isVisible());
     assert.equal(addon.getWindowShellStyle(foreign.id), foreignStyle);
     assert.equal(addon.getWindowOwner(foreign.id), 0);
-    fs.rmdirSync(directory, { recursive: true });
+    fs.rmSync(directory, { recursive: true, force: true });
     console.log(`${packaged ? 'Packaged' : 'Development'} watchdog recovered a foreign window after parent termination`);
     for (const child of children) if (child.exitCode === null) child.kill();
     host.destroy();

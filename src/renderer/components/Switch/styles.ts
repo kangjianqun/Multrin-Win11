@@ -3,11 +3,11 @@ import styled, { css } from 'styled-components';
 import { centerVertical } from '~/shared/mixins';
 
 interface Props {
-  activated: boolean;
-  color: string;
+  $activated: boolean;
+  $color: string;
 }
 
-export const StyledSwitch = styled.div`
+export const StyledSwitch = styled.div<Props>`
   width: 40px;
   height: 20px;
   border-radius: 32px;
@@ -26,12 +26,12 @@ export const StyledSwitch = styled.div`
     z-index: 2;
   }
 
-  ${({ activated, color }: Props) => css`
-    background-color: ${activated ? color : 'rgba(0, 0, 0, 0.16)'};
+  ${({ $activated, $color }: Props) => css`
+    background-color: ${$activated ? $color : 'rgba(0, 0, 0, 0.16)'};
   `}
 `;
 
-export const Thumb = styled.div`
+export const Thumb = styled.div<{ $activated: boolean }>`
   width: 16px;
   height: 16px;
   border-radius: 100%;
@@ -40,8 +40,8 @@ export const Thumb = styled.div`
   transition: 0.15s left;
   ${centerVertical()};
 
-  ${({ activated }: { activated: boolean }) => css`
-    left: ${activated ? 22 : 2}px;
+  ${({ $activated }: { $activated: boolean }) => css`
+    left: ${$activated ? 22 : 2}px;
     background-color: #fff;
   `}
 `;

@@ -201,13 +201,13 @@ export default class HorizontalScrollbar extends React.Component<Props, State> {
     const { enabled } = this.props;
 
     return (
-      <Root visible={visible && enabled}>
+      <Root $visible={visible && enabled}>
         <Thumb
           style={{
             width: thumbWidth,
             left: thumbLeft,
           }}
-          visible={this.props.visible}
+          $visible={this.props.visible}
           onMouseDown={this.onMouseDown}
         />
       </Root>

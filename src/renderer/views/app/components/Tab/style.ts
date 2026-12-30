@@ -5,10 +5,10 @@ import { icons, TABS_PADDING } from '~/renderer/views/app/constants';
 import { centerIcon, body2 } from '~/shared/mixins';
 
 interface CloseProps {
-  visible: boolean;
+  $visible: boolean;
 }
 
-export const StyledClose = styled.div`
+export const StyledClose = styled.div<CloseProps>`
   position: absolute;
   right: 6px;
   height: 24px;
@@ -18,8 +18,8 @@ export const StyledClose = styled.div`
   filter: ${(props: any) => (props.theme.dark ? 'invert(100%)' : 'none')};
   z-index: 10;
   ${centerIcon(16)};
-  opacity: ${({ visible }: CloseProps) =>
-    visible ? transparency.icons.inactive : 0};
+  opacity: ${({ $visible }: CloseProps) =>
+    $visible ? transparency.icons.inactive : 0};
 
   &:hover {
     &:after {
@@ -42,12 +42,12 @@ export const StyledClose = styled.div`
 `;
 
 interface TabProps {
-  selected: boolean;
-  isClosing: boolean;
-  hovered: boolean;
+  $selected: boolean;
+  $isClosing: boolean;
+  $hovered: boolean;
 }
 
-export const StyledTab = styled.div`
+export const StyledTab = styled.div<TabProps>`
   position: absolute;
   height: 100%;
   overflow: hidden;
@@ -59,15 +59,15 @@ export const StyledTab = styled.div`
   transition: 0.2s background-color;
 
   -webkit-app-region: no-drag;
-  ${({ selected }: TabProps) => css`
-    z-index: ${selected ? 2 : 1};
-    background-color: ${selected ? 'rgba(33, 150, 243, 0.15)' : 'transparent'};
+  ${({ $selected }: TabProps) => css`
+    z-index: ${$selected ? 2 : 1};
+    background-color: ${$selected ? 'rgba(33, 150, 243, 0.15)' : 'transparent'};
   `};
   backface-visibility: hidden;
   margin-right: ${TABS_PADDING}px;
 `;
 
-export const StyledOverlay = styled.div`
+export const StyledOverlay = styled.div<{ $hovered: boolean }>`
   position: absolute;
   top: 0;
   left: 0;
@@ -75,16 +75,16 @@ export const StyledOverlay = styled.div`
   bottom: 0;
   transition: 0.1s opacity;
   background-color: rgba(0, 0, 0, 0.04);
-  ${({ hovered }: { hovered: boolean }) => css`
-    opacity: ${hovered ? 1 : 0};
+  ${({ $hovered }: { $hovered: boolean }) => css`
+    opacity: ${$hovered ? 1 : 0};
   `};
 `;
 
 interface TitleProps {
-  isIcon: boolean;
+  $isIcon: boolean;
 }
 
-export const StyledTitle = styled.div`
+export const StyledTitle = styled.div<TitleProps>`
   ${body2()};
   font-size: 13px;
   overflow: hidden;
@@ -93,39 +93,39 @@ export const StyledTitle = styled.div`
   transition: 0.2s margin-left;
   margin-left: 8px;
 
-  ${({ isIcon }: TitleProps) => css`
-    margin-left: ${!isIcon ? 0 : 12}px;
+  ${({ $isIcon }: TitleProps) => css`
+    margin-left: ${!$isIcon ? 0 : 12}px;
   `};
 `;
 
-export const StyledIcon = styled.div`
+export const StyledIcon = styled.div<{ $isIconSet: boolean }>`
   height: 16px;
   min-width: 16px;
   transition: 0.2s opacity, 0.2s min-width;
   ${centerIcon()}
-  ${({ isIconSet }: { isIconSet: boolean }) => css`
-    min-width: ${isIconSet ? 0 : 16},
-    opacity: ${isIconSet ? 0 : 1};
+  ${({ $isIconSet }: { $isIconSet: boolean }) => css`
+    min-width: ${$isIconSet ? 0 : 16}px;
+    opacity: ${$isIconSet ? 0 : 1};
   `};
 `;
 
 interface ContentProps {
-  collapsed: boolean;
+  $collapsed: boolean;
 }
 
-export const StyledContent = styled.div`
+export const StyledContent = styled.div<ContentProps>`
   position: absolute;
   overflow: hidden;
   z-index: 2;
   display: flex;
   align-items: center;
   margin-left: 12px;
-  ${({ collapsed }: ContentProps) => css`
-    max-width: calc(100% - ${24 + (collapsed ? 24 : 0)}px);
+  ${({ $collapsed }: ContentProps) => css`
+    max-width: calc(100% - ${24 + ($collapsed ? 24 : 0)}px);
   `};
 `;
 
-export const StyledBorder = styled.div`
+export const StyledBorder = styled.div<{ $visible: boolean }>`
   position: absolute;
   width: 1px;
   height: 20px;
@@ -136,8 +136,8 @@ export const StyledBorder = styled.div`
 
   right: 0px;
 
-  ${({ visible }: { visible: boolean }) => css`
-    visibility: ${visible ? 'visible' : 'hidden'};
+  ${({ $visible }: { $visible: boolean }) => css`
+    visibility: ${$visible ? 'visible' : 'hidden'};
   `};
 `;
 

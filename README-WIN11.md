@@ -8,7 +8,7 @@
 
 - 在右上角 **⋯ → 允许拖入窗口** 开启接入。每次启动默认关闭；关闭后仍可移动和调整已收纳窗口。
 - 主窗口可以调整大小；右侧六点拖动区用于移动 Multrin，标签可拖动排序。
-- 下一个标签：**Ctrl+Tab**；上一个标签：**Ctrl+Shift+Tab**。
+- 下一个标签：**Ctrl+Tab**；上一个标签：**Ctrl+Shift+Tab**。源码另支持 **Ctrl+1～Ctrl+9** 选择第 1～9 个可见标签，尚未发布。
 - 标签右键菜单可以单独隐藏标签；其他标签照常切换。通过 **⋯ → 隐藏的标签** 恢复。
 - **老板键设置**通过录制按键修改，初始值是 **Ctrl+L**。快捷键冲突时保留原设置。
 - 老板键和 **隐藏到托盘**使用统一的整组隐藏／还原流程；正常标签切换使用独立路径。
@@ -18,39 +18,44 @@
 
 ## 本轮代码与构建
 
+**源码新增，尚未构建**：Ctrl+1～Ctrl+9 按当前可见标签从左到右直接切换第 1～9 个；隐藏／正在关闭标签不参与编号，排序后编号更新，没有对应标签则不操作。数字快捷键仅在 Multrin 或已收纳窗口活动时接管；最小化或整组隐藏时释放。Ctrl+1～Ctrl+9 保留给标签切换，不能同时配置为老板键。当前已发布的 1.3.1-win11.13 不包含这项新增功能。
+
 **1.3.1-win11.13 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52206607537/artifacts/18014821240) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52206607537)。解压 GitHub artifact 后运行 Multrin.exe。主要清理单窗口标签中遗留的分屏结构，修复设置写入队列、录制清理、关闭后的辅助进程队列和隐藏期间的标签选择，并移除滚动条的空闲逐帧更新。
 
-详细的问题、修改和仍需处理的路径见 [CODE-REVIEW.md](CODE-REVIEW.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
+详细的问题、修改和仍需处理的路径见 [CODE-REVIEW.md](CODE-REVIEW.md)，旧组件及替代方案见 [技术栈审计](MODERNIZATION-AUDIT.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
 
-当前验证通过 11 组共 102 项本地回归检查、64 个 TS/TSX 文件的语法／转译诊断及 21 个脚本语法检查。窗口 API 使用模拟适配器；独立执行与恢复进程测试会启动真实子进程。这些结果不能替代完整依赖类型检查、Win11 实际软件操作或本轮安装包验收。
+本轮已完成窗口接口、受控 preload、异步 IPC、新运行时与构建配置及界面依赖的源码迁移。独立 Win32 服务目前是只读原型，默认仍使用旧窗口后端。完整进度、保留路径和验证边界见 [MODERNIZATION-PROGRESS.md](MODERNIZATION-PROGRESS.md)。
 
-Windows CI 已通过 102 项回归检查、原生窗口探针、跨进程与无响应窗口检查、打包后恢复进程及实际主入口的显隐、按键录制、接入和标签切换检查。真实第三方软件仍需 Win11 实测。
-
-仍有一部分接入和拖动调用同步执行；辅助进程超时不能覆盖这些路径。单个标签的释放现已等待确认，失败时恢复标签供重试，详见检查记录。
+本地通过 124 项回归、2 项真实界面依赖检查、完整类型检查、代码编译、3 项 Rust 测试及 Windows 目标类型检查。本轮未运行 Windows 原生程序，也没有生成安装包。上一个 .13 安装版的 Windows CI 结果只代表旧运行时，不作为迁移版验收结果。
 
 ## 本地检查与构建
 
-保留历史依赖的 Node/Electron ABI；不要直接换成最新版 Node。GitHub 工作流使用 Node 12.22.12、Yarn 1.22.22、npm 8.19.4 内置 node-gyp、Python 3.11 和 Visual Studio 2022。原生模块通过 `scripts/rebuild-native.js` 重建，打包时不再重复重建。
+源码工具链为 Node 24（至少 24.15.0）、npm 12.2.3、Python 3.11 和 Visual Studio 2022 C++ 工具；锁文件统一为 package-lock.json。原生模块仍通过 `scripts/rebuild-native.js` 重建。只读 Rust 原型使用 1.101.0，尚不参与安装包。
 
-安装匹配依赖后运行检查：
+安装依赖与检查源码：
 
 ```powershell
-yarn test
+npm ci --ignore-scripts
+npm test
+npm run test:renderer
+npm run typecheck
 ```
 
-需要构建时，在 Windows x64 工程目录执行：
+Windows 上运行应用前，另外执行 `npm rebuild electron uiohook-napi` 和 `npm run rebuild`。
+
+需要生成安装版时，在 Windows x64 工程目录执行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\BUILD-WINDOWS.ps1
 ```
 
-构建只生成本地安装包，不上传或发布。成功后产物在 `dist/`。后续仅在明确要求构建时生成安装版本。
+构建只生成本地安装包，不上传或发布。成功后产物在 `dist/`。仅在明确要求构建时生成安装版本。
 
 ## GitHub 自动构建
 
 工作流是 [.github/workflows/build.yml](.github/workflows/build.yml)，仅手动触发，推送代码不自动构建。使用 GitHub 内置身份和只读仓库权限，无需额外提供账号密码或个人访问令牌。
 
-工作流包含依赖锁定安装、原生模块重建与加载、回归测试、原生窗口探针、NSIS 打包、打包后恢复进程和实际主入口显隐检查。
+工作流包含依赖锁定安装、原生模块重建与加载、类型检查、回归测试、界面依赖检查及原生窗口和只读服务探针。取消 `installer` 勾选只运行验证；明确要求生成安装版时再勾选，继续执行 NSIS 打包、打包后恢复进程和实际主入口检查。
 
 完成后从对应 Actions 运行页面下载 **Multrin-Win11-x64** artifact，解压并运行其中的 **Multrin.exe**。GitHub 下载 artifact 使用 ZIP 传输，里面只提供安装版，不提供便携版。artifact 保留 14 天。
 

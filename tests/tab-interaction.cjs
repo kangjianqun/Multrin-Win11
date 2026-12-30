@@ -4,13 +4,13 @@ const path = require('path');
 const vm = require('vm');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
 function fixture() {
-  const store = {}, selected = [], events = {}, frames = [];
+  const store = {}, selected = [], events = {}, frames = [], ipcEvents = {};
   const modules = {
-    mobx: { observable() {} }, react: { createRef: () => ({ current: null }) },
-    gsap: { TweenLite: { to() {} } },
+    mobx: { observable() {}, makeObservable() {} }, react: { createRef: () => ({ current: null }) },
+    gsap: { gsap: { to() {} } },
     '~/renderer/views/app/models': { Tab: class {} },
     '~/renderer/views/app/constants': { TABS_PADDING: 8 },
-    '../store': { default: store }, electron: { ipcRenderer: { on() {} } },
+    '../store': { default: store }, '~/renderer/desktop': { ipcRenderer: { on(name, callback) { ipcEvents[name] = callback; } } },
     '../utils': { getColorBrightness() {} },
   };
   const exports = {};
@@ -34,7 +34,7 @@ function fixture() {
     tabs.isDragging = true; tabs.draggedTab = tabs.tabs[0]; tabs.mouseStartX = 10;
     tabs.tabStartX = 0; tabs.lastMouseX = 10;
   }
-  return { tabs, selected, events, frames, start };
+  return { tabs, selected, events, frames, ipcEvents, start };
 }
 let f = fixture(); f.start();
 f.events.pointermove({ pageX: 150 });
@@ -69,3 +69,35 @@ assert.doesNotThrow(() => f.frames.shift()());
 const cancelled = f.tabs.addTab(100, 'Closing'); cancelled.isClosing = true;
 assert.doesNotThrow(() => f.frames.shift()());
 console.log('PASS deferred tab layout tolerates an unmounted scrollbar or a tab closed before its first frame');
+
+function numberedTabs(f, count) {
+  f.tabs.tabs = Array.from({ length: count }, (_, position) => ({
+    id: 100 + position, position, isHidden: false, isClosing: false,
+    select() { f.selected.push(this.id); f.tabs.selectedTabId = this.id; },
+  }));
+}
+f = fixture(); numberedTabs(f, 12);
+for (let number = 1; number <= 9; number++) f.ipcEvents['select-tab-number']({}, number);
+assert.deepEqual(f.selected, [100, 101, 102, 103, 104, 105, 106, 107, 108]);
+console.log('PASS numeric shortcut IPC selects visible tabs 1 through 9, with 9 selecting the ninth rather than the last');
+f = fixture(); numberedTabs(f, 12);
+f.tabs.tabs[1].isHidden = true; f.tabs.tabs[4].isHidden = true; f.tabs.tabs[2].isClosing = true;
+for (const number of [1, 2, 9]) f.tabs.selectTabByNumber(number);
+assert.deepEqual(f.selected, [100, 103, 111]);
+f.tabs.tabs.forEach(tab => { tab.isHidden = true; });
+assert.doesNotThrow(() => f.tabs.selectTabByNumber(1));
+assert.deepEqual(f.selected, [100, 103, 111]);
+console.log('PASS numbered selection skips hidden and closing tabs and safely ignores an all-hidden list');
+f = fixture(); numberedTabs(f, 3);
+f.tabs.tabs[2].position = -1;
+f.tabs.selectTabByNumber(1); assert.deepEqual(f.selected, [102]);
+assert.deepEqual(f.tabs.tabs.map(tab => tab.id), [100, 101, 102]);
+f.tabs.tabs[2].isHidden = true; f.tabs.selectTabByNumber(1);
+assert.deepEqual(f.selected, [102, 100]);
+console.log('PASS numeric shortcuts follow current left-to-right order after reordering and hiding without mutating storage order');
+f = fixture(); numberedTabs(f, 2); f.tabs.selectedTabId = 100;
+for (const value of [0, -1, 10, 1.5, NaN, undefined, null, '1', 1, 9]) f.tabs.selectTabByNumber(value);
+f.tabs.isDragging = true; f.tabs.selectTabByNumber(2);
+assert.deepEqual(f.selected, []);
+f.tabs.isDragging = false; f.tabs.selectTabByNumber(2); assert.deepEqual(f.selected, [101]);
+console.log('PASS numeric selection ignores invalid or absent targets, repeated selection and in-progress tab drags');

@@ -9,6 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../src/main/windows/app.ts'
 function fixture(realContainer = false) {
   const hooks = new EventEmitter(), ipc = new EventEmitter(), wm = new EventEmitter();
   const sent = [], timers = [], hostEvents = new EventEmitter(), shortcuts = new Map();
+  const visibility = { busy: false };
   let active = 10, failIcon = false, invalidActive = false;
   class NativeWindow {
     constructor(id) { this.id = id; this.path = 'app.exe'; }
@@ -51,14 +52,17 @@ function fixture(realContainer = false) {
   };
   wm.createProcess = () => {};
   const modules = {
+    '../desktop-window': { DesktopWindow: class {} }, '../view-options': {}, '../window-icon': { loadWindowIcon: () => failIcon ? Promise.reject(Error('missing icon')) : Promise.resolve({icon: new Uint8Array(), background: '#555555'}) },
     electron: { BrowserWindow: class {}, app: { name: 'Multrin' }, ipcMain: ipc,
       globalShortcut: { isRegistered: key => shortcuts.has(key), register(key, fn) { shortcuts.set(key, fn); return true; }, unregister(key) { shortcuts.delete(key); } } },
+    './renderer-events': { emitRendererEvent: (target, ...args) => target.send(...args) },
+    '../renderer-events': { emitRendererEvent: (target, ...args) => target.send(...args) },
     path: require('path'), os: { platform: () => 'win32' },
     'node-window-manager': { windowManager: wm, Window: NativeWindow },
     '~/renderer/views/app/constants/design': { TOOLBAR_HEIGHT: 40 },
     '../process-window': { ProcessWindow }, '../container': { Container },
     'extract-file-icon': () => { if (failIcon) throw Error('missing icon'); return Buffer.alloc(0); },
-    '..': { iohook: hooks, windowRecovery: { log() {}, ensureReady() { return Promise.resolve(); } } }, './menu': { MenuWindow: class {} }, 'node-vibrant': {},
+    '..': { iohook: hooks, visibilityController: visibility, windowRecovery: { log() {}, ensureReady() { return Promise.resolve(); } } }, './menu': { MenuWindow: class {} }, 'node-vibrant': {},
   };
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 } }).outputText;
   const exports = {};
@@ -80,7 +84,7 @@ function fixture(realContainer = false) {
   });
   app.activateWindowCapturing();
   app.setHostVisibility = async visible => { if (visible) app.showInactive(); else app.hide(); };
-  return { app, hooks, ipc, wm, sent, hostEvents, shortcuts, ProcessWindow, Container,
+  return { app, hooks, ipc, wm, sent, hostEvents, shortcuts, visibility, ProcessWindow, Container,
     invalidateActive: () => { invalidActive = true; }, setActive: (id) => { active = id; },
     failIcon: () => { failIcon = true; }, flush: () => { const copy = timers.splice(0); copy.forEach(fn => fn()); } };
 }
@@ -88,6 +92,54 @@ const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 const down = (f, x=100, y=100) => f.hooks.emit('mousedown', { x, y, button: 1 });
 const up = (f) => f.hooks.emit('mouseup', { x: 100, y: 100, button: 1 });
+test('Ctrl+1 through Ctrl+9 route directly to tab numbers while a hosted app is active', () => {
+  const f = fixture(), tab = { id: 1, windows: [{ id: 10 }] };
+  f.app.containers = [tab]; f.app.selectedContainer = tab;
+  f.wm.emit('window-activated', { id: 10 });
+  assert.equal(f.shortcuts.size, 11);
+  for (let number = 1; number <= 9; number++) f.shortcuts.get(`CmdOrCtrl+${number}`)();
+  assert.deepEqual(f.sent.filter(item => item[0] === 'select-tab-number').map(item => item[1]), [1,2,3,4,5,6,7,8,9]);
+  f.shortcuts.get('CmdOrCtrl+Tab')(); f.shortcuts.get('CmdOrCtrl+Shift+Tab')();
+  assert(f.sent.some(item => item[0] === 'next-tab')); assert(f.sent.some(item => item[0] === 'previous-tab'));
+});
+test('leaving Multrin releases numeric shortcuts even during visibility transitions', () => {
+  const f = fixture(), tab = { id: 1, windows: [{ id: 10 }] };
+  f.app.containers = [tab]; f.app.selectedContainer = tab;
+  f.wm.emit('window-activated', { id: 10 });
+  const stale = f.shortcuts.get('CmdOrCtrl+1');
+  f.visibility.busy = true; f.setActive(999); f.wm.emit('window-activated', { id: 999 });
+  assert.equal(f.shortcuts.size, 0);
+  f.visibility.busy = false; stale();
+  assert.equal(f.sent.filter(item => item[0] === 'select-tab-number').length, 0);
+});
+test('focus restoration registers tab shortcuts during a transition but cannot select until it finishes', () => {
+  const f = fixture(), tab = { id: 1, windows: [{ id: 10 }] };
+  f.app.containers = [tab]; f.app.selectedContainer = tab; f.visibility.busy = true;
+  f.wm.emit('window-activated', { id: 10 });
+  const press = f.shortcuts.get('CmdOrCtrl+2'); assert.equal(typeof press, 'function');
+  press(); assert(!f.sent.some(item => item[0] === 'select-tab-number'));
+  f.visibility.busy = false; press();
+  assert(f.sent.some(item => item[0] === 'select-tab-number' && item[1] === 2));
+});
+test('boss hiding releases tab shortcuts while preserving unrelated global bindings, then restore re-enables them', async () => {
+  const f = fixture(), tab = { id: 1, windows: [{ id: 10 }], setBossVisibility() { return Promise.resolve(); } };
+  f.app.containers = [tab]; f.app.selectedContainer = tab;
+  f.shortcuts.set('Control+L', () => {});
+  f.wm.emit('window-activated', { id: 10 }); assert.equal(f.shortcuts.size, 12);
+  await f.app.setBossHidden(true);
+  assert.equal(f.shortcuts.size, 1); assert(f.shortcuts.has('Control+L'));
+  await f.app.setBossHidden(false); assert.equal(f.shortcuts.size, 12);
+});
+test('minimizing releases numeric bindings and host focus restores them', () => {
+  const f = fixture(); f.app.isFocused = () => true; f.setActive(1);
+  f.hostEvents.emit('focus'); assert.equal(f.shortcuts.size, 11);
+  f.app.isMinimized = () => true; f.hostEvents.emit('minimize');
+  assert.equal(f.shortcuts.size, 0);
+  f.wm.emit('window-activated', { id: 1 }); assert.equal(f.shortcuts.size, 0);
+  f.app.isMinimized = () => false; f.hostEvents.emit('focus');
+  f.shortcuts.get('CmdOrCtrl+1')();
+  assert(f.sent.some(item => item[0] === 'select-tab-number' && item[1] === 1));
+});
 test('quick click cannot create a stale drag candidate after mouseup', () => {
   const f = fixture(); f.ipc.emit('toggle-attaching-1', {}, true);
   down(f); up(f); f.flush(); assert.equal(f.app.draggedWindow, null);
@@ -212,7 +264,7 @@ test('host shutdown releases all windows despite one failing and removes hooks a
   const f = fixture(); let released = 0;
   f.app.containers = [{ windows: [{ id: 10, detach() { throw Error('gone'); } }, { id: 20, detach(immediate) { assert(immediate); released++; } }] }];
   f.setActive(20); f.wm.emit('window-activated', { id: 20 });
-  assert.equal(f.shortcuts.size, 2);
+  assert.equal(f.shortcuts.size, 11);
   f.hostEvents.emit('close');
   assert.equal(released, 1);
   assert.equal(f.shortcuts.size, 0);

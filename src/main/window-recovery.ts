@@ -2,18 +2,7 @@ import { mkdirSync, writeFileSync, renameSync, appendFileSync, existsSync, unlin
 import { join, isAbsolute } from 'path';
 import { spawn, ChildProcess } from 'child_process';
 
-interface RecoveryWindow {
-  id: number;
-  processId: number;
-  owner: number;
-  host: number;
-  shellStyle: number;
-  bounds: { x: number; y: number; width: number; height: number };
-  stamp?: string;
-  root?: number;
-  auxiliary?: boolean;
-  restoreVisible?: boolean;
-}
+import { RecoveryWindow } from '../shared/window/protocol';
 
 // The watchdog outlives the Electron main process, including native crashes.
 // Only this session's recorded HWND + process ID pairs may be recovered.

@@ -1,30 +1,27 @@
-import { remote, ipcRenderer } from 'electron';
-import { observable } from 'mobx';
+import { ipcRenderer, bootstrap } from '~/renderer/desktop';
+import { observable, makeObservable } from 'mobx';
 
 export class Store {
-  @observable
   public visible = true;
 
-  public id = ipcRenderer.sendSync(
-    `get-window-id-${remote.getCurrentWindow().id}`,
-  );
+  public id = 0;
 
-  @observable
-  public settings: any;
+  public settings = { dark: false, bossKey: 'Control+L' };
 
-  @observable
   public attachingEnabled = false;
 
   public constructor() {
-    this.attachingEnabled = ipcRenderer.sendSync(`get-attaching-${this.id}`);
+    bootstrap.then(state => { this.id = state.hostId; this.settings = state.settings;
+      this.attachingEnabled = state.attachingEnabled; }).catch(error => window.alert(error.message));
     ipcRenderer.on('attaching-state', (e, value: boolean) => {
       this.attachingEnabled = value;
     });
-    this.settings = ipcRenderer.sendSync('get-settings');
 
     ipcRenderer.on('update-settings', (e, s) => {
       this.settings = s;
     });
+
+    makeObservable(this, { id: observable, visible: observable, settings: observable, attachingEnabled: observable });
   }
 
   public saveSettings() {

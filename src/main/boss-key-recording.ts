@@ -1,3 +1,4 @@
+import { emitRendererEvent } from './renderer-events';
 import { recordShortcut } from '../shared/utils/record-shortcut';
 
 // Capture before menu accelerators and React's event normalization.
@@ -9,11 +10,11 @@ export class BossKeyRecording {
     if (!this.sender || input.type !== 'keyDown') return;
     if ((input.key === 'Tab' || input.key === 'Enter') && !input.control && !input.alt && !input.meta) return;
     event.preventDefault();
-    if (input.key === 'Escape') { this.sender.send('boss-key-recording-result', { cancel: true }); return; }
+    if (input.key === 'Escape') { emitRendererEvent(this.sender, 'boss-key-recording-result', { cancel: true }); return; }
     const result = recordShortcut({ key: input.key || '', code: input.code,
       ctrlKey: !!input.control, altKey: !!input.alt, shiftKey: !!input.shift,
       metaKey: !!input.meta, repeat: !!input.isAutoRepeat });
-    if (result.accelerator || result.error) this.sender.send('boss-key-recording-result', result);
+    if (result.accelerator || result.error) emitRendererEvent(this.sender, 'boss-key-recording-result', result);
   };
 
   constructor(private key: any, private failed: (message: string) => void) {}

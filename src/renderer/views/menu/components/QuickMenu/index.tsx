@@ -3,7 +3,7 @@ import { observer } from 'mobx-react-lite';
 
 import { MenuItem, MenuItems, Content, Icon, MenuItemTitle } from './style';
 import { icons } from '~/renderer/views/app/constants/icons';
-import { ipcRenderer } from 'electron';
+import { ipcRenderer } from '~/renderer/desktop';
 import store from '../../store';
 import { Switch } from '~/renderer/components/Switch';
 
@@ -31,7 +31,7 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
       <Content>
         <MenuItems>
           <MenuItem onClick={() => ipcRenderer.send('hide-to-tray')}>
-            <Icon icon={icons.more} />
+            <Icon $icon={icons.more} />
             <MenuItemTitle>隐藏到托盘</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onChangeTitleClick}>
@@ -39,7 +39,7 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
             <MenuItemTitle>修改窗口标题</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onChangeIconClick}>
-            <Icon icon={icons.photo}></Icon>
+            <Icon $icon={icons.photo}></Icon>
             <MenuItemTitle>Change window icon</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onBossKeyClick}>
@@ -47,16 +47,16 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
             <MenuItemTitle>老板键设置</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onDarkClick}>
-            <Icon icon={icons.theme}></Icon>
+            <Icon $icon={icons.theme}></Icon>
             <MenuItemTitle>Dark theme</MenuItemTitle>
             <Switch value={store.settings.dark} />
           </MenuItem>
           <MenuItem onClick={() => ipcRenderer.send(`show-hidden-tabs-${store.id}`)}>
-            <Icon icon={icons.more} />
+            <Icon $icon={icons.more} />
             <MenuItemTitle>隐藏的标签</MenuItemTitle>
           </MenuItem>
           <MenuItem onClick={onAttachClick}>
-            <Icon icon={icons.dropWindow}></Icon>
+            <Icon $icon={icons.dropWindow}></Icon>
             <MenuItemTitle>允许拖入窗口</MenuItemTitle>
             <Switch value={store.attachingEnabled} />
           </MenuItem>

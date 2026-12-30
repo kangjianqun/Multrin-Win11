@@ -1,12 +1,15 @@
-// Launch the packaged program's actual entry point, not a separate Electron script.
+// Launch the real entry point, either from source output or the packaged app.
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const { spawn } = require('child_process');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-installed-check-'));
 const result = path.join(directory, 'result.json');
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
-const child = spawn(path.resolve(__dirname, '../dist/win-unpacked/Multrin.exe'),
-  ['--verify-window-control', `--verify-result=${result}`], { env: environment, stdio: 'inherit' });
+const source = process.argv.includes('--source');
+const executable = source ? require('electron') : path.resolve(__dirname, '../dist/win-unpacked/Multrin.exe');
+const args = ['--verify-window-control', `--verify-result=${result}`];
+if (source) args.unshift(path.resolve(__dirname, '..'));
+const child = spawn(executable, args, { cwd: path.resolve(__dirname, '..'), env: environment, stdio: 'inherit' });
 const timer = setTimeout(() => { child.kill(); console.error('Packaged application control check timed out'); process.exitCode = 1; }, 60000);
 child.on('error', error => { clearTimeout(timer); console.error(error); process.exitCode = 1; });
 child.on('exit', code => {
@@ -16,7 +19,7 @@ child.on('exit', code => {
     const checked = JSON.parse(fs.readFileSync(result, 'utf8'));
     assert(checked.ok); assert.equal(checked.observations.length, 6);
     assert(checked.recorder); assert(checked.attachSwitch);
-    console.log('Packaged main entry passed visibility cycles, real shortcut UI, attachment and tab switching');
+    console.log(`${source ? 'Source' : 'Packaged'} main entry passed visibility cycles, real shortcut UI, attachment and tab switching`);
   } catch (error) { console.error(error); process.exitCode = 1; }
-  finally { fs.rmdirSync(directory, { recursive: true }); }
+  finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

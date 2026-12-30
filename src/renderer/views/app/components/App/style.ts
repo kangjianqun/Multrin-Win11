@@ -2,7 +2,7 @@ import styled, { css } from 'styled-components';
 import { centerIcon } from '~/shared/mixins';
 import { icons } from '../../constants';
 
-export const Info = styled.div`
+export const Info = styled.div<{ $visible: boolean }>`
   position: absolute;
   top: 50%;
   left: 50%;
@@ -12,9 +12,9 @@ export const Info = styled.div`
   transition: 0.3s opacity, 0.2s color;
   color: ${(props: any) => props.theme.foreground};
 
-  ${({ visible }: { visible: boolean }) => css`
-    animation-name: ${visible ? 'info-pulse' : 'none'};
-    opacity: ${visible ? 0.54 : 0};
+  ${({ $visible }: { $visible: boolean }) => css`
+    animation-name: ${$visible ? 'info-pulse' : 'none'};
+    opacity: ${$visible ? 0.54 : 0};
   `};
 
   animation-duration: 3s;

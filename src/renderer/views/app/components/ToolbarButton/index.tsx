@@ -23,13 +23,13 @@ export const ToolbarButton = observer(
     icon,
     onClick,
     onMouseDown,
-    size,
+    size = 20,
     disabled,
     className,
     divRef,
     children,
-    opacity,
-    autoInvert,
+    opacity = transparency.icons.inactive,
+    autoInvert = true,
     style,
   }: Props) => {
     style = { ...style };
@@ -45,14 +45,15 @@ export const ToolbarButton = observer(
             divRef(r);
           }
         }}
-        disabled={disabled}
+        $disabled={disabled}
       >
         <Icon
           style={{ backgroundImage: `url(${icon})` }}
-          size={size}
-          disabled={disabled}
-          opacity={opacity}
-          autoInvert={autoInvert}
+          $size={size}
+          $disabled={disabled}
+          $opacity={opacity}
+          $autoInvert={autoInvert}
+          $icon={icon}
         />
         <Circle></Circle>
         {children}
@@ -60,9 +61,3 @@ export const ToolbarButton = observer(
     );
   },
 );
-
-(ToolbarButton as any).defaultProps = {
-  size: 20,
-  opacity: transparency.icons.inactive,
-  autoInvert: true,
-};

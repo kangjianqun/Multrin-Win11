@@ -14,7 +14,7 @@ module.exports = function patchWindowShell(directory) {
     exports.Set("setWindowShellStyle", Napi::Function::New(env, multrinSetWindowShellStyle));`);
     fs.writeFileSync(file, source);
   }
-  // Also upgrade an already patched checkout; yarn rebuild may be repeated.
+  // Also upgrade an already patched checkout; npm run rebuild may be repeated.
   if (!source.includes('exports.Set("showHostedWindowAsync"')) {
     const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
     if (!init.test(source)) throw new Error('Unsupported node-window-manager Windows source');

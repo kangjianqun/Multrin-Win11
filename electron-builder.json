@@ -10,26 +10,6 @@
     "build/**/*",
     "package.json"
   ],
-  "publish": "github",
-  "linux": {
-    "category": "Network",
-    "target": [
-      {
-        "target": "deb",
-        "arch": [
-          "ia32",
-          "x64"
-        ]
-      },
-      {
-        "target": "AppImage",
-        "arch": [
-          "ia32",
-          "x64"
-        ]
-      }
-    ]
-  },
   "win": {
     "target": [
       {
@@ -40,13 +20,16 @@
       }
     ]
   },
-  "mac": {
-    "category": "public.app-category.navigation"
-  },
   "npmRebuild": false,
   "extraResources": [
-    { "from": "scripts/window-recovery.cjs", "to": "window-recovery.cjs" },
-    { "from": "static/app-icons/icon.ico", "to": "tray.ico" }
+    {
+      "from": "scripts/window-recovery.cjs",
+      "to": "window-recovery.cjs"
+    },
+    {
+      "from": "static/app-icons/icon.ico",
+      "to": "tray.ico"
+    }
   ],
   "artifactName": "Multrin.${ext}"
 }

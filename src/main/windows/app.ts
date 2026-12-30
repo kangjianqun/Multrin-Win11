@@ -1,5 +1,7 @@
+import { DesktopWindow } from '../desktop-window';
+import { viewPreferences, protectView, rendererFile } from '../view-options';
+import { emitRendererEvent } from '../renderer-events';
 import {
-  BrowserWindow,
   app,
   screen,
   globalShortcut,
@@ -8,16 +10,14 @@ import {
   nativeImage,
   Menu,
 } from 'electron';
-import { resolve, join } from 'path';
-import { platform } from 'os';
+import { resolve } from 'path';
 import { windowManager, Window } from 'node-window-manager';
 import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 import { ProcessWindow } from '../process-window';
 import { Container } from '../container';
-import * as fileIcon from 'extract-file-icon';
+import { loadWindowIcon } from '../window-icon';
 import { iohook, appWindows, windowRecovery, windowExecutor, visibilityController } from '..';
 import { MenuWindow } from './menu';
-import Vibrant = require('node-vibrant');
 
 const containsPoint = (bounds: any, point: any) => {
   return (
@@ -28,7 +28,7 @@ const containsPoint = (bounds: any, point: any) => {
   );
 };
 
-export class AppWindow extends BrowserWindow {
+export class AppWindow extends DesktopWindow {
   public containers: Container[] = [];
   public selectedContainer: Container;
 
@@ -45,7 +45,6 @@ export class AppWindow extends BrowserWindow {
 
   public isBossHidden = false;
 
-  private height = 700;
   private hiddenContainers = new Set<number>();
   private isSwitchingContainer = false;
   private bossTransition: Promise<void>;
@@ -56,6 +55,7 @@ export class AppWindow extends BrowserWindow {
   private registeredShortcuts = new Set<string>();
 
   private attachingEnabled = false;
+  public get isAttachingEnabled() { return this.attachingEnabled; }
   private mouseDown = false;
   private dragSequence = 0;
   private draggedContainer: Container;
@@ -67,16 +67,12 @@ export class AppWindow extends BrowserWindow {
       frame: false,
       width: 900,
       height: 700,
-      minimizable: platform() !== 'darwin',
-      maximizable: platform() !== 'darwin',
+      minimizable: true,
+      maximizable: true,
       show: true,
       fullscreenable: false,
-      titleBarStyle: 'hiddenInset',
-      webPreferences: {
-        plugins: true,
-        nodeIntegration: true,
-      },
-      icon: resolve(app.getAppPath(), 'static/app-icons/icon.png'),
+      webPreferences: viewPreferences(),
+      icon: app.isPackaged ? resolve(process.resourcesPath, 'tray.ico') : resolve(app.getAppPath(), 'static/app-icons/icon.ico'),
     });
 
     this.once('closed', () => {
@@ -89,17 +85,16 @@ export class AppWindow extends BrowserWindow {
     this.setPosition(currentDisplay.workArea.x, currentDisplay.workArea.y);
     this.center();
 
-    if (process.env.ENV === 'dev') {
+    protectView(this.webContents);
+    if (process.env.ELECTRON_RENDERER_URL) {
       this.webContents.openDevTools({ mode: 'detach' });
 
-      this.loadURL('http://localhost:4444/app.html');
+      this.loadURL(`${process.env.ELECTRON_RENDERER_URL}/app.html`);
     } else {
-      this.loadURL(join('file://', app.getAppPath(), 'build/app.html'));
+      this.loadFile(rendererFile('app'));
     }
 
-    if (platform() === 'win32' || platform() === 'darwin') {
-      this.activateWindowCapturing();
-    }
+    this.activateWindowCapturing();
   }
 
   public activateWindowCapturing() {
@@ -108,23 +103,15 @@ export class AppWindow extends BrowserWindow {
     const updateBounds = () => {
       if (this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
 
-      if (platform() === 'darwin') {
-        for (const c of this.containers) {
-          if (
-            c &&
-            ((this.selectedContainer !== c && this.isUpdatingContentBounds) ||
-              !this.isUpdatingContentBounds)
-          ) {
-            c.rearrangeWindows();
-          }
-        }
-      } else if (!this.isUpdatingContentBounds && this.selectedContainer) {
+      if (!this.isUpdatingContentBounds && this.selectedContainer) {
         this.selectedContainer.rearrangeWindows();
       }
     };
 
     this.on('move', updateBounds);
     this.on('resize', updateBounds);
+    this.on('focus', () => this.controlShortcuts(this.getHandle()));
+    this.on('minimize', () => this.releaseTabShortcuts());
 
     this.on('close', (event: any) => {
       const hosted = this.containers.reduce((all, container) => all.concat(container.windows), [] as ProcessWindow[]);
@@ -138,7 +125,7 @@ export class AppWindow extends BrowserWindow {
           this.releaseInProgress = false;
           this.setHostVisibility(true).catch(restoreError => windowRecovery.log(restoreError.message));
           windowRecovery.log(`release failed: ${error.stack}`);
-          this.webContents.send('attachment-error', '部分窗口释放失败，已保留恢复记录。请重试退出或从托盘恢复窗口。');
+          emitRendererEvent(this.webContents, 'attachment-error', '部分窗口释放失败，已保留恢复记录。请重试退出或从托盘恢复窗口。');
         });
         return;
       }
@@ -146,8 +133,7 @@ export class AppWindow extends BrowserWindow {
       this.resetDragState();
       for (const dispose of this.captureDisposers) dispose();
       this.captureDisposers = [];
-      for (const accelerator of this.registeredShortcuts) globalShortcut.unregister(accelerator);
-      this.registeredShortcuts.clear();
+      this.releaseTabShortcuts();
       // Release ownership synchronously, before destroying the host window.
       for (const container of [...this.containers]) {
         for (const window of [...container.windows]) {
@@ -181,7 +167,7 @@ export class AppWindow extends BrowserWindow {
       if (hidden.length) {
         items.push({ type: 'separator' }, { label: '全部恢复', click: () => this.restoreAllHidden() });
       } else items.push({ label: '没有隐藏的标签', enabled: false });
-      Menu.buildFromTemplate(items).popup({ window: this.menu });
+      Menu.buildFromTemplate(items).popup({ window: this.menu.nativeWindow });
     });
 
     this.listen(ipcMain, 'detach-window', (e: any, id: number) => {
@@ -201,24 +187,12 @@ export class AppWindow extends BrowserWindow {
       if (typeof value !== 'boolean') return;
       this.attachingEnabled = value;
       if (!value) this.cancelPendingAttachment();
-      this.webContents.send('attaching-state', value);
-      this.menu.webContents.send('attaching-state', value);
-    });
-
-    this.listen(ipcMain, `get-attaching-${this.id}`, (e: any) => {
-      e.returnValue = this.attachingEnabled;
-    });
-
-    this.listen(ipcMain, `get-title-${this.id}`, (e: any) => {
-      e.returnValue = this.getTitle();
-    });
-
-    this.listen(ipcMain, `set-title-${this.id}`, (e: any, title: string) => {
-      this.setTitle(title);
+      emitRendererEvent(this.webContents, 'attaching-state', value);
+      emitRendererEvent(this.menu.webContents, 'attaching-state', value);
     });
 
     this.listen(ipcMain, `change-icon-${this.id}`, async () => {
-      const dialogRes = await dialog.showOpenDialog(this, {
+      const dialogRes = await dialog.showOpenDialog(this.nativeWindow, {
         filters: [{ name: 'All Files', extensions: ['*'] }],
       });
 
@@ -229,11 +203,14 @@ export class AppWindow extends BrowserWindow {
     this.listen(windowManager, 'window-activated', (window: Window) => {
       // hide/show may emit activation notifications synchronously, or enqueue
       // old notifications. Neither should override an in-progress selection.
-      if (this.isSwitchingContainer || (visibilityController && visibilityController.busy) || this.isDestroyed()) return;
+      if (this.isDestroyed()) return;
       try {
         const active = windowManager.getActiveWindow();
         if (!active || active.id !== window.id) return;
+        // Shortcut ownership must follow real focus even while selection is
+        // suppressed during hide/restore, or keys can remain captured outside.
         this.controlShortcuts(active.id);
+        if (this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
         const container = this.containers.find((item) =>
           item.windows.some((candidate) => candidate.id === active.id),
         );
@@ -257,7 +234,7 @@ export class AppWindow extends BrowserWindow {
         if (container === this.selectedContainer) return;
         this.selectContainer(container);
         // Synchronize highlight only; renderer must not send activation back.
-        this.webContents.send('select-tab', container.id);
+        emitRendererEvent(this.webContents, 'select-tab', container.id);
       } catch (error) {
         console.error('Cannot synchronize active window:', error);
       }
@@ -330,7 +307,7 @@ export class AppWindow extends BrowserWindow {
       this.mouseDown = false;
       ++this.dragSequence;
       try {
-        if (this.draggedWindow) this.mouseDragWindow(e);
+        if (this.draggedWindow) this.mouseDragWindow({ ...e, type: 'mouseup' });
         if (this.captureFailure && this.mouseMoved && !this.willAttachWindow && this.attachingEnabled) {
           const point = screen && typeof screen.screenToDipPoint === 'function' ?
             screen.screenToDipPoint({ x: e.x, y: e.y }) : { x: e.x, y: e.y };
@@ -380,7 +357,7 @@ export class AppWindow extends BrowserWindow {
 
   private cancelPendingAttachment() {
     if (this.draggedContainer && !this.containers.includes(this.draggedContainer)) {
-      this.webContents.send('remove-tab', this.draggedContainer.id);
+      emitRendererEvent(this.webContents, 'remove-tab', this.draggedContainer.id);
     }
     this.draggedContainer = null;
     this.draggedIn = false;
@@ -405,17 +382,28 @@ export class AppWindow extends BrowserWindow {
     console.error('Window attachment failed:', error);
     const detail = error && error.message ? error.message : '未知错误';
     windowRecovery.log(`attachment failed: ${detail}`);
-    this.webContents.send('attachment-error', `添加窗口失败：${detail}`);
+    emitRendererEvent(this.webContents, 'attachment-error', `添加窗口失败：${detail}`);
   }
 
   private controlShortcuts(id: number) {
     this.controlShortcut(id, 'CmdOrCtrl+Tab', () => {
-      this.webContents.send('next-tab');
+      emitRendererEvent(this.webContents, 'next-tab');
     });
 
     this.controlShortcut(id, 'CmdOrCtrl+Shift+Tab', () => {
-      this.webContents.send('previous-tab');
+      emitRendererEvent(this.webContents, 'previous-tab');
     });
+
+    for (let number = 1; number <= 9; number++) {
+      this.controlShortcut(id, `CmdOrCtrl+${number}`, () => {
+        emitRendererEvent(this.webContents, 'select-tab-number', number);
+      });
+    }
+  }
+
+  private releaseTabShortcuts() {
+    for (const accelerator of this.registeredShortcuts) globalShortcut.unregister(accelerator);
+    this.registeredShortcuts.clear();
   }
 
   private controlShortcut(
@@ -423,13 +411,19 @@ export class AppWindow extends BrowserWindow {
     accelerator: string,
     callback: () => void,
   ) {
-    if (
-      this.containers.find((x) => x.windows.find((y) => y.id === id)) ||
-      this.isFocused()
-    ) {
+    if (!this.isDestroyed() && !this.isBossHidden && !this.isClosing && !this.isMinimized() && this.ownsWindow(id)) {
       if (!globalShortcut.isRegistered(accelerator)) {
         if (globalShortcut.register(accelerator, () => {
-          callback();
+          if (this.isDestroyed() || this.isBossHidden || this.isClosing || this.isMinimized() ||
+              this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
+          try {
+            const active = windowManager.getActiveWindow();
+            if (!active || !this.ownsWindow(active.id)) {
+              this.releaseTabShortcuts();
+              return;
+            }
+            callback();
+          } catch (error) { windowRecovery.log(`tab shortcut failed: ${error.message}`); }
         })) this.registeredShortcuts.add(accelerator);
       }
     } else if (this.registeredShortcuts.has(accelerator)) {
@@ -450,7 +444,7 @@ export class AppWindow extends BrowserWindow {
             }
             const title = window.getTitle();
             if (window.lastTitle !== title) {
-              this.webContents.send('update-tab-title', { id: container.id, title });
+              emitRendererEvent(this.webContents, 'update-tab-title', { id: container.id, title });
               window.lastTitle = title;
             }
           } catch (error) {
@@ -513,15 +507,10 @@ export class AppWindow extends BrowserWindow {
 
             this.setContentBounds({
               width: cBounds.width + (winBounds.width - lastBounds.width),
-              height:
-                platform() !== 'darwin'
-                  ? cBounds.height + (winBounds.height - lastBounds.height)
-                  : TOOLBAR_HEIGHT,
+              height: cBounds.height + (winBounds.height - lastBounds.height),
               x: cBounds.x + winBounds.x - lastBounds.x,
               y: cBounds.y + winBounds.y - lastBounds.y,
             } as any);
-
-            this.height = this.height + winBounds.height - lastBounds.height;
 
             this.draggedWindow.lastBounds = winBounds;
           });
@@ -575,35 +564,14 @@ export class AppWindow extends BrowserWindow {
     const container = new Container(this, window, dragged);
 
     const title = window.getTitle();
-    let icon: Buffer = Buffer.alloc(0);
-    try {
-      icon = fileIcon(window.path, 16);
-    } catch (error) {
-      // Missing/inaccessible icons must not prevent attaching a window.
-      console.warn('Cannot read window icon:', error);
-    }
-
     window.lastTitle = title;
-
-    this.webContents.send('add-tab', {
-      id: container.id,
-      title,
-      icon,
-    });
-
-    try {
-      if (icon && icon.length) Vibrant.from(icon)
-        .getPalette()
-        .then((palette) => {
-          this.webContents.send(
-            'tab-background',
-            container.id,
-            palette.Vibrant ? palette.Vibrant.hex : '#555555',
-          );
-        }).catch((error) => console.warn('Cannot read icon palette:', error));
-    } catch (e) {
-      console.error(e);
-    }
+    emitRendererEvent(this.webContents, 'add-tab', { id: container.id, title, icon: new Uint8Array() });
+    // Extraction and palette work must not block dragging or window activation.
+    loadWindowIcon(window.path).then(({ icon, background }) => {
+      if (this.isDestroyed() || (!this.containers.includes(container) && this.draggedContainer !== container)) return;
+      emitRendererEvent(this.webContents, 'update-tab-icon', { id: container.id, icon });
+      emitRendererEvent(this.webContents, 'tab-background', container.id, background);
+    }).catch(error => console.warn('Cannot read window icon:', error));
 
     return container;
   }
@@ -617,11 +585,11 @@ export class AppWindow extends BrowserWindow {
     // Different ProcessWindow/Container objects may refer to the same HWND.
     // Reject the duplicate before touching ownership, layout, or selection.
     if (this.findHostedContainer(win.id)) {
-      this.webContents.send('remove-tab', container.id);
+      emitRendererEvent(this.webContents, 'remove-tab', container.id);
       this.willAttachWindow = false;
       return;
     }
-    if (platform() === 'win32') {
+    {
       try { win.attachToHost(); }
       catch (error) {
         try {
@@ -629,11 +597,6 @@ export class AppWindow extends BrowserWindow {
         } catch (cleanupError) { console.error(cleanupError); }
         throw error;
       }
-    }
-
-    if (platform() === 'darwin' && this.containers.length === 0) {
-      this.setBounds({ height: TOOLBAR_HEIGHT } as any);
-      this.setMaximumSize(0, TOOLBAR_HEIGHT);
     }
 
     this.containers.push(container);
@@ -668,10 +631,6 @@ export class AppWindow extends BrowserWindow {
   public getContentArea() {
     const bounds = this.getContentBounds();
 
-    if (platform() === 'darwin') {
-      bounds.height = this.height;
-    }
-
     bounds.y += TOOLBAR_HEIGHT;
     bounds.height -= TOOLBAR_HEIGHT;
 
@@ -692,6 +651,7 @@ export class AppWindow extends BrowserWindow {
   private async changeBossVisibility(hidden: boolean) {
     this.visibilityFailed = false;
     this.isBossHidden = hidden;
+    if (hidden) this.releaseTabShortcuts();
     const wasSwitching = this.isSwitchingContainer;
     this.isSwitchingContainer = true;
     windowRecovery.log(`boss ${hidden ? 'hide' : 'restore'} start; tabs=${this.containers.length}`);
@@ -741,11 +701,17 @@ export class AppWindow extends BrowserWindow {
           try { await selected.setBossVisibility(true); }
           catch (restoreError) { windowRecovery.log(`boss rollback failed: ${restoreError.message}`); }
         }
-        this.webContents.send('attachment-error', `窗口操作未完成：${error.message}。已保留恢复入口，请重试。`);
+        emitRendererEvent(this.webContents, 'attachment-error', `窗口操作未完成：${error.message}。已保留恢复入口，请重试。`);
       }
       throw error;
     } finally {
       this.isSwitchingContainer = wasSwitching;
+      if (!this.isDestroyed()) {
+        try {
+          const active = windowManager.getActiveWindow();
+          this.controlShortcuts(active ? active.id : 0);
+        } catch (error) { windowRecovery.log(`cannot refresh tab shortcuts: ${error.message}`); }
+      }
     }
   }
 
@@ -775,7 +741,7 @@ export class AppWindow extends BrowserWindow {
   }
 
   private publishHiddenState() {
-    this.webContents.send('hidden-tabs-state', {
+    emitRendererEvent(this.webContents, 'hidden-tabs-state', {
       ids: Array.from(this.hiddenContainers),
       selectedId: this.selectedContainer ? this.selectedContainer.id : null,
     });
@@ -829,7 +795,7 @@ export class AppWindow extends BrowserWindow {
       // A failed switch must not leave both the old and new app hidden.
       try { container.hideWindows(); } catch (restoreError) { console.error(restoreError); }
       try { if (previous) previous.showWindows(); } catch (restoreError) { console.error(restoreError); }
-      if (previous) this.webContents.send('select-tab', previous.id);
+      if (previous) emitRendererEvent(this.webContents, 'select-tab', previous.id);
       throw error;
     } finally {
       this.isSwitchingContainer = false;
@@ -840,11 +806,11 @@ export class AppWindow extends BrowserWindow {
     windowRecovery.log(`detach failed: ${error.stack || error.message}`);
     if (this.isDestroyed() || !this.containers.includes(container)) return;
     const window = container.windows[0];
-    this.webContents.send('add-tab', { id: container.id,
+    emitRendererEvent(this.webContents, 'add-tab', { id: container.id,
       title: window ? window.lastTitle || '未命名窗口' : '未命名窗口',
       icon: Buffer.alloc(0), active: false });
     this.publishHiddenState();
-    this.webContents.send('attachment-error', `释放窗口未完成：${error.message}。标签已保留，可重试关闭或退出。`);
+    emitRendererEvent(this.webContents, 'attachment-error', `释放窗口未完成：${error.message}。标签已保留，可重试关闭或退出。`);
   }
 
   public removeContainer(container: Container) {
@@ -854,7 +820,7 @@ export class AppWindow extends BrowserWindow {
     const index = this.containers.indexOf(container);
     if (wasSelected) this.selectedContainer = null;
     this.containers = this.containers.filter((item) => item !== container);
-    this.webContents.send('remove-tab', container.id);
+    emitRendererEvent(this.webContents, 'remove-tab', container.id);
     // Renderer navigation is intentionally blocked during full hiding. Keep
     // a valid selection without showing anything if the current app closes.
     const deferSelection = wasSelected && (this.isBossHidden || this.isSwitchingContainer ||
@@ -865,11 +831,12 @@ export class AppWindow extends BrowserWindow {
     }
     if (wasHidden || deferSelection) this.publishHiddenState();
 
-    if (platform() === 'darwin' && this.containers.length === 0) {
-      this.setBounds({ height: this.height } as any);
-      this.setMaximumSize(0, 0);
-    }
   }
 
-  public getHandle = () => this.getNativeWindowHandle().readInt32LE(0);
+  public getHandle = () => {
+    const buffer = this.getNativeWindowHandle();
+    const handle = buffer.length >= 8 ? Number(buffer.readBigUInt64LE(0)) : buffer.readUInt32LE(0);
+    if (!Number.isSafeInteger(handle) || handle <= 0) throw new Error('无法安全表示窗口句柄');
+    return handle;
+  };
 }

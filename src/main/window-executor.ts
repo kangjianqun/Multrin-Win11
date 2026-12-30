@@ -1,6 +1,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import { isAbsolute } from 'path';
 import { existsSync } from 'fs';
+import { WindowCommand } from '../shared/window/protocol';
 
 // Two persistent independent input queues. A blocked native call never blocks
 // Electron's UI thread; commands for the same HWND retain their order.
@@ -15,7 +16,7 @@ export class WindowExecutor {
     private allowForeground: (pid: number) => void = () => {},
     private log: (message: string) => void = () => {}) {}
 
-  public run(command: any, current: () => boolean = () => true): Promise<any> {
+  public run(command: WindowCommand, current: () => boolean = () => true): Promise<any> {
     if (this.closed) return Promise.reject(new Error('Window executor is closed'));
     for (const file of [this.script, this.modulePath]) {
       if (typeof file !== 'string' || !isAbsolute(file) || !existsSync(file)) {

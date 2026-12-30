@@ -42,7 +42,7 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
   await until(() => contents.executeJavaScript(`document.querySelector('#window-title').value === 'Control+Alt+Shift+K'`), 'real settings UI did not record the letter combination');
   await contents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(e => e.textContent === '保存').click()`);
   await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'recorded shortcut did not save');
-  assert.equal(await contents.executeJavaScript(`require('electron').ipcRenderer.sendSync('get-settings').bossKey`), 'Control+Alt+Shift+K');
+  assert.equal(await contents.executeJavaScript(`window.multrin.request({action:'bootstrap'}).then(state => state.settings.bossKey)`), 'Control+Alt+Shift+K');
   await openRecorder();
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'Escape did not cancel recording');

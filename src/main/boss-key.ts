@@ -26,6 +26,9 @@ export class BossKey {
       return { ok: false, error: '请录制 Ctrl/Alt/Win 加字母或数字，或 F1–F24；Shift 可一起使用。' };
     }
     const accelerator = ['Control', 'Alt', 'Shift', 'Super'].filter(part => modifiers.includes(part)).concat(key).join('+');
+    if (/^Control\+[1-9]$/.test(accelerator)) {
+      return { ok: false, error: 'Ctrl+1～Ctrl+9 已用于直接切换标签，请选择其他老板键。' };
+    }
     if (accelerator === this.accelerator && this.registered === accelerator) return { ok: true, accelerator };
     let registered = false;
     try {

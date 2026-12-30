@@ -1,21 +1,7 @@
-import { remote } from 'electron';
-
-export const getCurrentWindow = () => remote.getCurrentWindow();
-
-export const closeWindow = () => {
-  getCurrentWindow().close();
+import { desktop } from '~/renderer/desktop';
+const operate = (operation: 'close' | 'minimize' | 'maximize') => {
+  desktop.request({ action: 'window', operation }).catch(error => window.alert(error.message));
 };
-
-export const minimizeWindow = (e: any) => {
-  getCurrentWindow().minimize();
-};
-
-export const maximizeWindow = () => {
-  const currentWindow = getCurrentWindow();
-
-  if (currentWindow.isMaximized()) {
-    currentWindow.unmaximize();
-  } else {
-    currentWindow.maximize();
-  }
-};
+export const closeWindow = () => operate('close');
+export const minimizeWindow = () => operate('minimize');
+export const maximizeWindow = () => operate('maximize');

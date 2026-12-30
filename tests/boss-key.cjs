@@ -3,7 +3,7 @@ const { EventEmitter } = require('events');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
 const app = new EventEmitter(), hooks = new EventEmitter(), shortcuts = new Map();
 Object.assign(app, { requestSingleInstanceLock: () => true, setPath() {}, getAppPath: () => '/tmp' });
-hooks.start = () => {};
+hooks.start = hooks.stop = () => {};
 class AppWindow {
   constructor() { this.isBossHidden = false; this.toggles = 0; }
   isDestroyed() { return false; }
@@ -12,10 +12,14 @@ class AppWindow {
   setBossHidden(hidden) { this.isBossHidden = hidden; this.toggles++; return Promise.resolve(); }
 }
 const modules = {
+  './input-monitor': { InputMonitor: class { constructor() { return hooks; } } }, 'uiohook-napi': {},
+  './desktop-ipc': { registerDesktopIpc: () => () => {} },
   electron: { app, ipcMain: new EventEmitter(), Menu: { buildFromTemplate: x => x, setApplicationMenu() {} },
     globalShortcut: { register(key, fn) { shortcuts.set(key, fn); return true; }, unregister(key) { shortcuts.delete(key); } },
     Tray: class extends EventEmitter { setContextMenu() {} setToolTip() {} destroy() {} }, nativeImage: { createFromPath: () => ({}) }, dialog: { showErrorBox() { throw Error('unexpected conflict'); } } },
-  path: require('path'), os: { platform: () => 'win32', homedir: () => '/tmp' },
+  './renderer-events': { emitRendererEvent: (target, ...args) => target.send(...args) },
+    '../renderer-events': { emitRendererEvent: (target, ...args) => target.send(...args) },
+    path: require('path'), os: { platform: () => 'win32', homedir: () => '/tmp' },
   './windows/app': { AppWindow }, './settings': { Settings: class { constructor() { this.isLoaded = true; this.object = { bossKey: 'Control+L' }; } setBossKey(key) { this.object.bossKey = key; } } },
   'electron-updater': { autoUpdater: new EventEmitter() }, iohook: hooks,
   './window-recovery': { WindowRecovery: class { log() {} recoverSaved() {} } },
@@ -40,7 +44,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../s
 const recordingExports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/boss-key-recording.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
-}).outputText, { exports: recordingExports, require: () => shortcutExports });
+}).outputText, { exports: recordingExports, require: name => name === './renderer-events' ? modules[name] : shortcutExports });
 modules['./boss-key-recording'] = recordingExports;
 const controlExports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/visibility-controller.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 } }).outputText, { exports: controlExports });
@@ -80,6 +84,15 @@ assert(!configurable.setAccelerator('Ctrl+K').ok); assert(existing.has('Control+
 assert(configurable.setAccelerator('alt+ctrl+shift+Q').ok);
 assert(existing.has('Control+Alt+Shift+Q')); assert(!existing.has('Control+L'));
 assert(!configurable.setAccelerator('L').ok); assert(!configurable.setAccelerator('Ctrl+Ctrl+K').ok);
+for (let number = 1; number <= 9; number++) {
+  const reserved = configurable.setAccelerator(`Ctrl+${number}`);
+  assert(!reserved.ok && reserved.error.includes('切换标签'));
+}
+assert.equal(configurable.accelerator, 'Control+Alt+Shift+Q');
+assert(existing.has('Control+Alt+Shift+Q'));
+assert(configurable.setAccelerator('Ctrl+Alt+1').ok);
+assert(existing.has('Control+Alt+1'));
+console.log('PASS direct tab shortcuts are reserved from boss-key assignment while modified digit combinations remain available');
 assert(configurable.setAccelerator('F8').ok);
 configurable.dispose(); assert.equal(existing.size, 0);
 console.log('PASS custom key normalization, invalid input, registration conflict rollback and disposal');

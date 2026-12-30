@@ -1,6 +1,6 @@
-import { observable } from 'mobx';
+import { observable, makeObservable } from 'mobx';
 import * as React from 'react';
-import { TweenLite } from 'gsap';
+import { gsap } from 'gsap';
 
 import { Tab } from '~/renderer/views/app/models';
 
@@ -12,26 +12,20 @@ import {
 
 import HorizontalScrollbar from '~/renderer/views/app/components/HorizontalScrollbar';
 import store from '../store';
-import { ipcRenderer } from 'electron';
+import { ipcRenderer } from '~/renderer/desktop';
 import { getColorBrightness } from '../utils';
 
 export class TabsStore {
-  @observable
   public isDragging = false;
 
-  @observable
   public scrollbarVisible = false;
 
-  @observable
   public selectedTabId: number;
 
-  @observable
   public hoveredTabId: number;
 
-  @observable
   public tabs: Tab[] = [];
 
-  @observable
   public scrollable = false;
 
   public lastScrollLeft = 0;
@@ -43,11 +37,7 @@ export class TabsStore {
   public scrollbarRef = React.createRef<HorizontalScrollbar>();
   public containerRef = React.createRef<HTMLDivElement>();
 
-  private rearrangeTabsTimer = {
-    canReset: false,
-    time: 0,
-    interval: null as any,
-  };
+  private rearrangeTabsTimer: ReturnType<typeof setTimeout>;
 
   public constructor() {
     window.addEventListener('pointerup', this.onMouseUp);
@@ -55,18 +45,6 @@ export class TabsStore {
     window.addEventListener('blur', this.cancelDrag);
     window.addEventListener('pointermove', this.onMouseMove);
     window.addEventListener('resize', this.onResize);
-
-    this.rearrangeTabsTimer.interval = setInterval(() => {
-      // Set widths and positions for tabs 3 seconds after a tab was closed
-      if (
-        this.rearrangeTabsTimer.canReset &&
-        this.rearrangeTabsTimer.time === 3
-      ) {
-        this.updateTabsBounds(true);
-        this.rearrangeTabsTimer.canReset = false;
-      }
-      this.rearrangeTabsTimer.time++;
-    }, 1000);
 
     ipcRenderer.on('add-tab', (e: any, options: any) => {
       const tab = this.tabs.find((x) => x.id === options.id);
@@ -89,6 +67,11 @@ export class TabsStore {
       if (tab) {
         tab.close(false);
       }
+    });
+
+    ipcRenderer.on('update-tab-icon', (_event, data: { id: number; icon: Uint8Array }) => {
+      const tab = this.tabs.find(item => item.id === data.id && !item.isClosing);
+      if (tab) tab.setIcon(data.icon);
     });
 
     ipcRenderer.on('update-tab-title', (e: any, data: any) => {
@@ -120,6 +103,24 @@ export class TabsStore {
       this.selectPreviousTab();
     });
 
+    ipcRenderer.on('select-tab-number', (e: any, number: number) => {
+      this.selectTabByNumber(number);
+    });
+
+    ipcRenderer.on('tab-menu-action', (e: unknown, request: { id: number; action: string }) => {
+      const tab = this.getTabById(request.id);
+      if (!tab || tab.isHidden) return;
+      const tabs = this.tabs.filter(item => !item.isHidden && !item.isClosing)
+        .slice().sort((a, b) => a.position - b.position);
+      const index = tabs.indexOf(tab);
+      if (request.action === 'hide') this.hideTab(tab);
+      else if (request.action === 'edit') tab.inputVisible = true;
+      else if (request.action === 'close') tab.close();
+      else if (request.action === 'close-others') tabs.filter(item => item !== tab).forEach(item => item.close());
+      else if (request.action === 'close-left') tabs.slice(0, index).forEach(item => item.close());
+      else if (request.action === 'close-right') tabs.slice(index + 1).reverse().forEach(item => item.close());
+    });
+
     ipcRenderer.on('tab-background', (e, id: number, bg) => {
       const tab = this.getTabById(id);
       if (tab) {
@@ -128,6 +129,8 @@ export class TabsStore {
         }
       }
     });
+
+    makeObservable(this, { isDragging: observable, scrollbarVisible: observable, selectedTabId: observable, hoveredTabId: observable, tabs: observable, scrollable: observable });
   }
 
   public get firstTab() {
@@ -151,8 +154,8 @@ export class TabsStore {
   }
 
   public resetRearrangeTabsTimer() {
-    this.rearrangeTabsTimer.time = 0;
-    this.rearrangeTabsTimer.canReset = true;
+    clearTimeout(this.rearrangeTabsTimer);
+    this.rearrangeTabsTimer = setTimeout(() => this.updateTabsBounds(true), 3000);
   }
 
   public onResize = (e: Event) => {
@@ -180,7 +183,7 @@ export class TabsStore {
     return this.tabs.find((x) => x.id === id && !x.isClosing);
   }
 
-  public addTab(id: number, title: string, icon: Buffer, active = true) {
+  public addTab(id: number, title: string, icon: Uint8Array, active = true) {
     const tab = new Tab(id, title, icon, active);
     this.tabs.push(tab);
 
@@ -223,8 +226,6 @@ export class TabsStore {
       .filter((x) => !x.isClosing && !x.isHidden)
       .slice()
       .sort((a, b) => a.position - b.position);
-
-    const containerWidth = this.containerWidth;
 
     let left = 0;
 
@@ -350,7 +351,7 @@ export class TabsStore {
         ease: animation ? TAB_ANIMATION_EASING : null,
       };
       props[property] = value;
-      TweenLite.to(obj, animation ? TAB_ANIMATION_DURATION : 0, props);
+      gsap.to(obj, { ...props, duration: animation ? TAB_ANIMATION_DURATION : 0 });
     }
   }
 
@@ -361,6 +362,14 @@ export class TabsStore {
     const index = visible.indexOf(tab);
     const next = visible[index + 1] || visible[index - 1];
     ipcRenderer.send('hide-tab', tab.id, next ? next.id : null);
+  }
+
+  public selectTabByNumber(number: number) {
+    if (this.isDragging || !Number.isInteger(number) || number < 1 || number > 9) return;
+    const tabs = this.tabs.filter((tab) => !tab.isHidden && !tab.isClosing)
+      .slice().sort((a, b) => a.position - b.position);
+    const target = tabs[number - 1];
+    if (target && target.id !== this.selectedTabId) target.select();
   }
 
   public selectNextTab() {

@@ -10,14 +10,10 @@ interface Props {
   value?: boolean;
 }
 
-export const Switch = observer(({ color, value }: Props) => {
+export const Switch = observer(({ color = colors.blue['500'], value }: Props) => {
   return (
-    <StyledSwitch activated={value} color={color}>
-      <Thumb activated={value} color={color} />
+    <StyledSwitch $activated={value} $color={color}>
+      <Thumb $activated={value} />
     </StyledSwitch>
   );
 });
-
-(Switch as any).defaultProps = {
-  color: colors.blue['500'],
-};

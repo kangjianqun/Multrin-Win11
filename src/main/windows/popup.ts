@@ -1,8 +1,8 @@
-import { BrowserWindow, app, ipcMain } from 'electron';
-import { join } from 'path';
+import { DesktopWindow } from '../desktop-window';
+import { viewPreferences, protectView, rendererFile } from '../view-options';
 import { AppWindow } from './app';
 
-export class PopupWindow extends BrowserWindow {
+export class PopupWindow extends DesktopWindow {
   protected appWindow: AppWindow;
 
   public constructor(appWindow: AppWindow, name: string, devtools = false) {
@@ -11,29 +11,22 @@ export class PopupWindow extends BrowserWindow {
       resizable: false,
       show: false,
       fullscreenable: false,
-      webPreferences: {
-        nodeIntegration: true,
-        contextIsolation: false,
-      },
+      webPreferences: viewPreferences(),
       skipTaskbar: true,
       backgroundColor: '#00ffffff',
     });
 
     this.appWindow = appWindow;
 
-    if (process.env.ENV === 'dev') {
+    protectView(this.webContents);
+    if (process.env.ELECTRON_RENDERER_URL) {
       if (devtools) {
         this.webContents.openDevTools({ mode: 'detach' });
       }
-      this.loadURL(`http://localhost:4444/${name}.html`);
+      this.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${name}.html`);
     } else {
-      this.loadURL(join('file://', app.getAppPath(), `build/${name}.html`));
+      this.loadFile(rendererFile(name));
     }
-
-    const getWindowId = (e: any) => { e.returnValue = this.appWindow.id; };
-    const channel = `get-window-id-${this.id}`;
-    ipcMain.on(channel, getWindowId);
-    this.once('closed', () => ipcMain.removeListener(channel, getWindowId));
 
     this.setParentWindow(this.appWindow);
   }

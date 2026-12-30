@@ -1,3 +1,18 @@
+# 1.3.1-win11.14（自动检查及安装版构建中）
+
+- 新增 Ctrl+1～Ctrl+9，按当前从左到右顺序直接切换第 1～9 个可见标签；隐藏和正在关闭的标签不参与编号，Ctrl+9 对应第 9 个标签，不表示最后一个。
+- 数字快捷键随标签排序更新；没有对应标签、重复选中或正在拖动标签时不触发切换，保留 Ctrl+Tab／Ctrl+Shift+Tab。
+- 标签快捷键在 Multrin 或已收纳窗口活动时接管；失去相关焦点、最小化、整组隐藏或退出时释放，避免影响其他软件；还原完成前抑制切换。
+- Ctrl+1～Ctrl+9 保留给标签切换，配置老板键使用这些组合时明确提示冲突；旧配置若使用保留组合，启动时提示重新设置。
+
+- 窗口控制改为自有接口与旧库适配器，Electron 窗口改为组合；加入带身份校验和 WinEvent 的独立只读 Win32 原型，暂不替换默认窗口后端。
+- 移除 renderer 的 remote、同步 IPC 和 Node 访问，使用受控 preload、异步初始化和主进程菜单；补充发送者、页面与标签归属检查。
+- 工具链迁移至 Electron 45、Node 24、npm 锁文件及 electron-vite；界面升级至 React 19、MobX 6 和 styled-components 6，保留既定交互。
+- 使用 uiohook-napi 输入适配，统一鼠标事件类型；改为异步图标缓存和单次关闭重排；补充迁移回归与真实界面依赖检查。
+- 本轮没有生成安装包。Windows 原生与打包后验证尚未运行；详见 [迁移进度](MODERNIZATION-PROGRESS.md)。
+
+---
+
 # 1.3.1-win11.13
 
 - [Windows 安装版构建通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52206607537)：102 项回归检查、原生与打包后实际主入口检查通过；只生成 Multrin.exe 安装版。

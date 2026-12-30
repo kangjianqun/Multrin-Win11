@@ -1,6 +1,6 @@
 {
   "name": "multrin",
-  "version": "1.3.1-win11.13",
+  "version": "1.3.1-win11.14",
   "description": "Tabbed window organizer",
   "keywords": [
     "organizer",
@@ -12,7 +12,7 @@
     "styled-components"
   ],
   "homepage": "https://github.com/kangjianqun/Multrin-Win11#readme",
-  "main": "build/main.bundle.js",
+  "main": "build/main/index.cjs",
   "author": "Eryk Rakowski <sentialx@gmail.com>",
   "repository": {
     "type": "git",
@@ -22,74 +22,44 @@
     "url": "https://github.com/kangjianqun/Multrin-Win11/issues"
   },
   "scripts": {
-    "watch": "concurrently \"cross-env ENV='dev' webpack-dev-server --config webpack.config.renderer.js\" \" cross-env ENV='dev' webpack\"",
-    "build": "concurrently \"webpack --config webpack.config.renderer.js\" \"webpack\"",
-    "start": "cross-env ENV='dev' electron .",
-    "compile-win32": "npm run build && electron-builder -w --publish never",
-    "compile-darwin": "npm run build && electron-builder -m --publish never",
-    "compile-linux": "npm run build && electron-builder -l --publish never",
+    "watch": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "compile-win32": "npm run package-win-local",
     "compile": "node scripts/compile.js",
-    "lint": "eslint \"src/**/*.ts*\" \"src/**/*.tsx*\"",
-    "lint-fix": "npm run lint -- --fix",
+    "lint": "npm run typecheck",
     "rebuild": "node scripts/rebuild-native.js",
-    "test": "node tests/drag-regression.cjs && node tests/tab-interaction.cjs && node tests/tab-close.cjs && node tests/boss-key.cjs && node tests/window-recovery.cjs && node tests/visibility-controller.cjs && node tests/window-executor.cjs && node tests/boss-key-recording.cjs && node tests/settings.cjs && node tests/scrollbar.cjs && node tests/compile-command.cjs",
-    "package-win-local": "npm run build && electron-builder --win --x64 --publish never"
+    "test": "node tests/drag-regression.cjs && node tests/tab-interaction.cjs && node tests/tab-close.cjs && node tests/boss-key.cjs && node tests/window-recovery.cjs && node tests/visibility-controller.cjs && node tests/window-executor.cjs && node tests/boss-key-recording.cjs && node tests/settings.cjs && node tests/scrollbar.cjs && node tests/compile-command.cjs && node tests/desktop-bridge.cjs && node tests/window-service.cjs",
+    "package-win-local": "npm run typecheck && npm run build && electron-builder --win --x64 --publish never",
+    "typecheck": "tsc --noEmit",
+    "test:renderer": "node tests/renderer-runtime.cjs"
   },
   "devDependencies": {
-    "@types/gsap": "1.20.2",
-    "@types/node": "13.11.1",
-    "@types/react": "16.9.34",
-    "@types/react-dom": "16.9.6",
-    "@types/styled-components": "5.1.0",
-    "@typescript-eslint/eslint-plugin": "^2.28.0",
-    "@typescript-eslint/parser": "^2.28.0",
-    "cache-loader": "^4.1.0",
-    "concurrently": "^5.1.0",
-    "cross-env": "7.0.2",
-    "electron": "^8.2.4",
-    "electron-builder": "^22.5.1",
-    "electron-updater": "^4.2.5",
-    "eslint": "^6.8.0",
-    "eslint-config-prettier": "^6.10.1",
-    "eslint-plugin-prettier": "^3.1.3",
-    "eslint-plugin-react": "^7.19.0",
-    "file-loader": "^6.0.0",
-    "fork-ts-checker-webpack-plugin": "^4.1.3",
-    "gsap": "3.2.6",
-    "hard-source-webpack-plugin": "^0.13.1",
-    "html-webpack-plugin": "^4.2.0",
-    "mobx": "5.15.4",
-    "mobx-react-lite": "^2.0.6",
-    "node-vibrant": "^3.1.5",
-    "prettier": "2.0.4",
-    "react": "16.13.1",
-    "react-dom": "16.13.1",
-    "react-hot-loader": "4.12.20",
-    "react-windows-controls": "1.1.1",
-    "styled-components": "^5.1.0",
-    "ts-loader": "^7.0.0",
-    "typescript": "3.8.3",
-    "typescript-plugin-styled-components": "^1.4.4",
-    "webpack": "4.42.1",
-    "webpack-cli": "3.3.11",
-    "webpack-dev-server": "^3.10.3",
-    "webpack-merge": "^4.2.2"
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "node-gyp": "13.2.0"
   },
   "dependencies": {
-    "iohook": "^0.6.5",
-    "node-window-manager": "^2.2.1",
-    "extract-file-icon": "0.3.2"
+    "gsap": "3.15.1",
+    "mobx": "6.16.1",
+    "mobx-react-lite": "4.1.1",
+    "styled-components": "6.7.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "node-window-manager": "2.2.1",
+    "node-vibrant": "3.1.5",
+    "uiohook-napi": "1.5.5"
   },
-  "iohook": {
-    "targets": [
-      "node-72",
-      "electron-76"
-    ],
-    "platforms": [
-      "win32"
-    ],
-    "arches": [
-      "x64"
-    ]
+  "packageManager": "npm@12.2.3",
+  "engines": {
+    "node": "^24.15.0",
+    "npm": "^12.2.3"
   }
 }

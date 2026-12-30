@@ -43,14 +43,14 @@ export const Content = styled.div`
   position: relative;
 `;
 
-export const Icon = styled.div`
+export const Icon = styled.div<{ $icon?: string }>`
   margin-right: 16px;
   width: 20px;
   height: 20px;
   ${centerIcon()};
   opacity: 0.8;
-  ${({ icon, theme }: { icon?: string; theme?: any }) => css`
-    background-image: url(${icon});
+  ${({ $icon, theme }: { $icon?: string; theme?: any }) => css`
+    background-image: url(${$icon});
     filter: ${theme.dark ? 'invert(100%)' : 'none'};
   `};
 `;

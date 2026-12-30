@@ -1,9 +1,6 @@
-export const icons = {
-  close: require('~/shared/resources/icons/close.svg'),
-  add: require('~/shared/resources/icons/add.svg'),
-  dropWindow: require('~/shared/resources/icons/drop-window.svg'),
-  download: require('~/shared/resources/icons/download.svg'),
-  theme: require('~/shared/resources/icons/theme.svg'),
-  more: require('~/shared/resources/icons/more.svg'),
-  photo: require('~/shared/resources/icons/photo.svg'),
-};
+import close from '~/shared/resources/icons/close.svg?url';
+import dropWindow from '~/shared/resources/icons/drop-window.svg?url';
+import theme from '~/shared/resources/icons/theme.svg?url';
+import more from '~/shared/resources/icons/more.svg?url';
+import photo from '~/shared/resources/icons/photo.svg?url';
+export const icons = { close, dropWindow, theme, more, photo };
