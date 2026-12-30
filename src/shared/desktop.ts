@@ -18,6 +18,7 @@ export type DesktopCommand =
   | { action: 'set-attaching' | 'set-theme'; value: boolean }
   | { action: 'set-title' | 'set-boss-key'; value: string }
   | { action: 'begin-recording' | 'end-recording' }
+  | { action: 'set-drag-region'; region: { right: number; top: number; width: number; height: number } }
   | { action: 'window'; operation: 'minimize' | 'maximize' | 'close' };
 export interface DesktopEvent { channel: string; args: unknown[]; }
 export type DesktopReply<C extends DesktopCommand> = C extends { action: 'bootstrap' }
@@ -31,6 +32,11 @@ export function isDesktopCommand(value: unknown): value is DesktopCommand {
   if (!value || typeof value !== 'object') return false;
   const command = value as Record<string, unknown>;
   switch (command.action) {
+    case 'set-drag-region': {
+      const region=command.region as Record<string,unknown>;
+      return !!region&&['right','top','width','height'].every(key=>Number.isInteger(region[key])&&Number(region[key])>=0&&Number(region[key])<=65535)&&
+        Number(region.width)>0&&Number(region.height)>0;
+    }
     case 'bootstrap': case 'toggle-menu': case 'show-hidden-tabs': case 'hide-to-tray':
     case 'change-icon': case 'get-title': case 'begin-recording': case 'end-recording': return true;
     case 'select-tab': case 'detach-tab': case 'tab-menu': return id(command.id);

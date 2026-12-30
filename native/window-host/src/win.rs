@@ -20,6 +20,8 @@ const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
 const WRITER_TAG: &str = "Multrin.Surface.Writer.v1";
 const CAP_WIDTH:&str="Multrin.MaxClient.Width.v1";
 const CAP_HEIGHT:&str="Multrin.MaxClient.Height.v1";
+const DRAG_RIGHT:&str="Multrin.Drag.Right.v1";const DRAG_TOP:&str="Multrin.Drag.Top.v1";
+const DRAG_WIDTH:&str="Multrin.Drag.Width.v1";const DRAG_HEIGHT:&str="Multrin.Drag.Height.v1";
 thread_local! { static HOST: RefCell<Option<Host>> = const { RefCell::new(None) }; }
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
 struct DpiScope(HANDLE);
@@ -96,8 +98,15 @@ unsafe fn capped_bounds(window:HWND,width:i32,height:i32)->(i32,i32){
     (if w>0{width.min(w+2*bx)}else{width},if h>0{height.min(h+by)}else{height})
 }
 unsafe fn frame_hit(window:HWND,point:LPARAM)->LRESULT {
+    let mut client:RECT=zeroed();GetClientRect(window,&mut client);
+    let mut cursor=windows_sys::Win32::Foundation::POINT{x:point as i16 as i32,y:(point>>16) as i16 as i32};ScreenToClient(window,&mut cursor);
+    let width=prop(window,DRAG_WIDTH) as i32;let height=prop(window,DRAG_HEIGHT) as i32;
+    let left=client.right-prop(window,DRAG_RIGHT) as i32-width;let top=prop(window,DRAG_TOP) as i32;
+    let(bx,by)=frame_border(window);
+    let inside=cursor.x>=0&&cursor.x<client.right&&cursor.y>=if IsZoomed(window)!=0{0}else{by}&&cursor.y<client.bottom;
+    if inside&&width>0&&height>0&&cursor.x>=left&&cursor.x<left+width&&cursor.y>=top&&cursor.y<top+height{return HTCAPTION as isize;}
     if IsZoomed(window)!=0{return HTCLIENT as isize;}
-    let mut rect:RECT=zeroed();GetWindowRect(window,&mut rect);let (bx,by)=frame_border(window);
+    let mut rect:RECT=zeroed();GetWindowRect(window,&mut rect);
     let x=point as i16 as i32;let y=(point>>16) as i16 as i32;
     let left=x<rect.left+bx;let right=x>=rect.right-bx;let top=y<rect.top+by;let bottom=y>=rect.bottom-by;
     (match (left,right,top,bottom) {
@@ -385,6 +394,13 @@ impl Host {
                     _=>return Err("invalid-surface-token"),
                 };
                 self.layout();Ok(state(self.window))
+            }
+            Command::DragRegion{region}=>{
+                if self.sealed()||[region.right,region.top,region.width,region.height].iter().any(|v|!(0..=65535).contains(v))||region.width==0||region.height==0{return Err("invalid-drag-region");}
+                for(tag,value) in [(DRAG_RIGHT,region.right),(DRAG_TOP,region.top),(DRAG_WIDTH,region.width),(DRAG_HEIGHT,region.height)] {
+                    if SetPropW(self.window,wide(tag).as_ptr(),value as usize as HANDLE)==0{return Err("drag-region-unavailable");}
+                }
+                Ok(json!(true))
             }
             Command::Bounds { bounds } => {
                 if self.sealed() || bounds.width < 200 || bounds.height < 100 { return Err("invalid-bounds"); }

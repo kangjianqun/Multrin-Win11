@@ -101,6 +101,9 @@ export class NativeHost extends EventEmitter {
   public async selectSurface(surface?: { id: number; token: number }) {
     this.setState(await this.request({type:'select-surface',surface:surface?String(surface.id):null,token:surface?.token||0}));
   }
+  public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
+    return this.request({type:'drag-region',region});
+  }
   public async control(operation: string) {
     const state = await this.request({ type: 'control', operation });
     this.setState(state); return state;

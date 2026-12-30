@@ -6,7 +6,7 @@ import { StyledToolbar, WindowDragHandle, AttachmentErrorButton } from './style'
 import { Tabbar } from '../Tabbar';
 import { ToolbarButton } from '../ToolbarButton';
 import { icons } from '../../constants';
-import { ipcRenderer } from '~/renderer/desktop';
+import { desktop, ipcRenderer } from '~/renderer/desktop';
 import { WindowControls } from '~/renderer/components/WindowControls';
 
 const onMenuClick = () => {
@@ -14,6 +14,19 @@ const onMenuClick = () => {
 };
 
 export const Toolbar = observer(() => {
+  const dragRef=React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(()=>{
+    const element=dragRef.current;if(!element)return undefined;
+    const update=()=>{
+      const r=element.getBoundingClientRect(),scale=window.devicePixelRatio;
+      if(r.width<=0||r.height<=0)return;
+      desktop.request({action:'set-drag-region',region:{right:Math.max(0,Math.round((window.innerWidth-r.right)*scale)),
+        top:Math.max(0,Math.round(r.top*scale)),width:Math.round(r.width*scale),height:Math.round(r.height*scale)}})
+        .catch(error=>{store.attachmentError=error.message;});
+    };
+    const observer=new ResizeObserver(update);observer.observe(element);if(element.parentElement)observer.observe(element.parentElement);
+    update();return()=>observer.disconnect();
+  },[]);
   return (
     <StyledToolbar>
       <Tabbar />
@@ -24,7 +37,7 @@ export const Toolbar = observer(() => {
           操作失败 · 查看
         </AttachmentErrorButton>
       )}
-      <WindowDragHandle title="拖动此处移动 Multrin 窗口" aria-label="移动主窗口">
+      <WindowDragHandle ref={dragRef} title="拖动此处移动 Multrin 窗口" aria-label="移动主窗口">
         <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true" focusable="false">
           <circle cx="5" cy="4" r="1.5" /><circle cx="11" cy="4" r="1.5" />
           <circle cx="5" cy="9" r="1.5" /><circle cx="11" cy="9" r="1.5" />

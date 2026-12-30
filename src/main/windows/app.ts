@@ -67,6 +67,11 @@ export class AppWindow extends DesktopWindow {
   private cancelledPendingTabs = new Set<number>();
   private nativeHostStarting: Promise<NativeHost>;
   private maximizeOnFirstShow = false;
+  private dragRegion: {right:number;top:number;width:number;height:number};
+  public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
+    this.dragRegion=region;
+    this.isolatedHost?.setDragRegion(region).catch(error=>windowRecovery.log(`native drag region: ${error.message}`));
+  }
 
   public constructor() {
     super({
@@ -390,6 +395,7 @@ export class AppWindow extends DesktopWindow {
       this.menu.nativeWindow.setParentWindow(null);
       const menuHandle = this.menu.getNativeWindowHandle();
       addon.setWindowOwner(Number(menuHandle.readBigUInt64LE(0)), host.id);
+      if(this.dragRegion)await host.setDragRegion(this.dragRegion);
       if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭');
       const hidden = this.isBossHidden;
       await host.control(hidden ? 'hide' : wasMaximized ? 'maximize' : 'show');

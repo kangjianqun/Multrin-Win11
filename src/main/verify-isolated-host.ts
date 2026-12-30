@@ -124,6 +124,10 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     if(!host.isMaximized())assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
     const view=addon.inspectChildWindow(viewHandle);
     assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
+    const captionX=Math.round(contentBounds.x+contentBounds.width-218*host.isolatedHost.state.dpi/96);
+    const captionY=Math.round(contentBounds.y+17*host.isolatedHost.state.dpi/96);
+    assert.equal(addon.hostedFrameHit(host.getHandle(),captionX,captionY),2,'native root did not receive the registered six-dot caption');
+    assert.equal(addon.hostedFrameHit(viewHandle,captionX,captionY),2,'UI did not forward the registered caption');
     if(!host.isMaximized()) {
       const x=Math.floor(bounds.x+bounds.width/2),y=Math.floor(bounds.y+1);
       assert.equal(addon.hostedFrameHit(host.getHandle(),x,y),12,'top edge must resize the native host');

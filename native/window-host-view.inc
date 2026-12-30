@@ -5,7 +5,6 @@ static const wchar_t* multrinViewProc = L"Multrin.View.Proc.v1";
 static const wchar_t* multrinViewSnapshot = L"Multrin.View.Snapshot.v1";
 struct MultrinViewSnapshot { HWND parent; LONG_PTR style,exStyle; RECT bounds; };
 static LRESULT multrinFrameHit(HWND window,LPARAM point) {
-    if(IsZoomed(window))return HTCLIENT;
     RECT rect{};GetWindowRect(window,&rect);
     using Dpi=UINT(WINAPI*)(HWND);using Metric=int(WINAPI*)(int,UINT);auto user=GetModuleHandleW(L"user32.dll");
     auto dpi=reinterpret_cast<Dpi>(GetProcAddress(user,"GetDpiForWindow"));
@@ -13,6 +12,13 @@ static LRESULT multrinFrameHit(HWND window,LPARAM point) {
     auto sm=[&](int index){return metric&&dpi?metric(index,dpi(window)):GetSystemMetrics(index);};
     const int bx=sm(SM_CXSIZEFRAME)+sm(SM_CXPADDEDBORDER),by=sm(SM_CYSIZEFRAME)+sm(SM_CXPADDEDBORDER);
     const int x=static_cast<short>(LOWORD(point)),y=static_cast<short>(HIWORD(point));
+    RECT client{};GetClientRect(window,&client);POINT cursor{x,y};ScreenToClient(window,&cursor);
+    auto value=[&](const wchar_t* tag){return static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(window,tag)));};
+    const int width=value(L"Multrin.Drag.Width.v1"),height=value(L"Multrin.Drag.Height.v1");
+    const int dragLeft=client.right-value(L"Multrin.Drag.Right.v1")-width,dragTop=value(L"Multrin.Drag.Top.v1");
+    if(width>0&&height>0&&cursor.x>=0&&cursor.x<client.right&&cursor.y>=(IsZoomed(window)?0:by)&&cursor.y<client.bottom&&
+        cursor.x>=dragLeft&&cursor.x<dragLeft+width&&cursor.y>=dragTop&&cursor.y<dragTop+height)return HTCAPTION;
+    if(IsZoomed(window))return HTCLIENT;
     const bool left=x<rect.left+bx,right=x>=rect.right-bx,top=y<rect.top+by,bottom=y>=rect.bottom-by;
     if(top)return left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP;
     if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
@@ -23,7 +29,7 @@ static LRESULT CALLBACK multrinViewWindowProc(HWND window, UINT message, WPARAM 
     HWND parent = reinterpret_cast<HWND>(GetPropW(window, multrinViewParent));
     if(message==WM_NCCALCSIZE)return 0;
     if(message==WM_NCHITTEST && IsWindow(parent)) {
-        const auto hit=multrinFrameHit(parent,lparam);if(hit>=HTLEFT&&hit<=HTBOTTOMRIGHT)return hit;
+        const auto hit=multrinFrameHit(parent,lparam);if(hit==HTCAPTION||(hit>=HTLEFT&&hit<=HTBOTTOMRIGHT))return hit;
     }
     if (message == WM_SYSCOMMAND && IsWindow(parent)) {
         const auto command = wparam & 0xfff0;

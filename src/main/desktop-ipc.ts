@@ -48,6 +48,9 @@ export function registerDesktopIpc(options: {
       return { ok: true };
     }
     switch (command.action) {
+      case 'set-drag-region':
+        if(role!=='app')throw new Error('拖动区域只能由主界面设置');
+        host.setDragRegion(command.region);break;
       case 'toggle-menu': host.menu.toggle(); break;
       case 'show-hidden-tabs': legacy(`show-hidden-tabs-${host.id}`); break;
       case 'set-attaching': legacy(`toggle-attaching-${host.id}`, command.value); break;

@@ -12,6 +12,9 @@ struct Identity { id: String, process_id: u32, stamp: String }
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Bounds { x: i32, y: i32, width: i32, height: i32 }
+#[derive(Clone,Copy,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DragRegion{right:i32,top:i32,width:i32,height:i32}
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Recovery { executable: String, script: String, module: String, manifest: String }
@@ -25,6 +28,7 @@ enum Command {
     CreateSurface { token: u32, root: Identity, toolbar: u32, sizing: Sizing },
     DestroySurface { surface: String, token: u32 },
     SelectSurface { surface: Option<String>, token: u32 },
+    DragRegion { region: DragRegion },
     Bounds { bounds: Bounds },
     Title { title: String }, Icon { path: String },
     Control { operation: Control }, State, Close,
