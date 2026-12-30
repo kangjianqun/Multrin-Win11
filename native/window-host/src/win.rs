@@ -334,8 +334,13 @@ impl Host {
 unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_NCCALCSIZE => {
-            if IsZoomed(window)==0 {
-                let rect=if wparam!=0{&mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0]}else{&mut *(lparam as *mut RECT)};
+            let rect=if wparam!=0{&mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0]}else{&mut *(lparam as *mut RECT)};
+            if IsZoomed(window)!=0 {
+                // Windows can maximize the outer resize frame beyond the
+                // monitor edges. The actual content must stay in rcWork.
+                let mut monitor:MONITORINFO=zeroed();monitor.cbSize=std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mut monitor)!=0{*rect=monitor.rcWork;}
+            }else{
                 let (bx,by)=frame_border(window);rect.left+=bx;rect.right-=bx;rect.bottom-=by;
             }
             return 0;
@@ -343,11 +348,7 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
         WM_NCHITTEST => return frame_hit(window,lparam),
         WM_GETMINMAXINFO => {
             let result=DefWindowProcW(window,message,wparam,lparam);
-            let info=&mut *(lparam as *mut MINMAXINFO);let mut monitor:MONITORINFO=zeroed();monitor.cbSize=std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mut monitor)!=0 {
-                info.ptMaxPosition.x=monitor.rcWork.left-monitor.rcMonitor.left;info.ptMaxPosition.y=monitor.rcWork.top-monitor.rcMonitor.top;
-                info.ptMaxSize.x=monitor.rcWork.right-monitor.rcWork.left;info.ptMaxSize.y=monitor.rcWork.bottom-monitor.rcWork.top;
-            }
+            let info=&mut *(lparam as *mut MINMAXINFO);
             let dpi=GetDpiForWindow(window).max(96) as i32;
             info.ptMinTrackSize.x=200*dpi/96;info.ptMinTrackSize.y=100*dpi/96;return result;
         }

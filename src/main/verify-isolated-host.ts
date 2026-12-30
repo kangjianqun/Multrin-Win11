@@ -41,7 +41,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   }
   const verifyFrame = () => {
     const {bounds,contentBounds}=host.isolatedHost.state;
-    assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
+    if(!host.isMaximized())assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
     const view=addon.inspectChildWindow(viewHandle);
     assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
     if(!host.isMaximized()) {
@@ -87,8 +87,9 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     'native host did not apply the requested size');
   await verifyLayout();verifyFrame();
   await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();verifyFrame();
-  const work=screen.getDisplayMatching(host.getBounds()).workArea,maximized=host.getBounds();
-  assert(Math.abs(maximized.x-work.x)<=1&&Math.abs(maximized.y-work.y)<=1&&Math.abs(maximized.width-work.width)<=1&&Math.abs(maximized.height-work.height)<=1,'maximized host must fit the work area');
+  const work=screen.getDisplayMatching(host.getBounds()).workArea,maximized=host.getContentBounds();
+  assert(Math.abs(maximized.x-work.x)<=1&&Math.abs(maximized.y-work.y)<=1&&Math.abs(maximized.width-work.width)<=1&&Math.abs(maximized.height-work.height)<=1,
+    `maximized content must fit the work area: ${JSON.stringify({maximized,work,native:host.isolatedHost.state})}`);
   await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();verifyFrame();
   if(roots.some((root:any)=>root.sizingMode==='fixed'||root.sizingMode==='bounded')) {
     host.setBounds({x:120,y:140,width:300,height:200});
