@@ -173,6 +173,7 @@ async function run(args) {
   })));
   log(`parent exited; recovery ${results.filter(Boolean).length}/${entries.length}`);
   if (results.every(Boolean)) fs.unlinkSync(manifest);
+  else throw Error('Recovery incomplete; unresolved window records retained');
 }
 
 module.exports = { recoverOne, waitForParentExit, execute };

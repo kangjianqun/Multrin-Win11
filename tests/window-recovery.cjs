@@ -82,6 +82,15 @@ exports.addon = {
     if (parent.exitCode === null) parent.kill();
     if (watchdog.exitCode === null) watchdog.kill();
   }
+  const failedManifest = path.join(directory, 'failed-session.json');
+  fs.writeFileSync(failedManifest, JSON.stringify({ windows: [{ id: 1, processId: 123, owner: 0, host: 77, shellStyle: 0x40000, bounds }] }));
+  const failedModule = path.join(directory, 'failed-adapter.cjs');
+  fs.writeFileSync(failedModule, fs.readFileSync(modulePath, 'utf8').replace('set({ visible }); return true;', 'return false;'));
+  const failedWatchdog = spawn(process.execPath, [path.resolve(__dirname, '../scripts/window-recovery.cjs'),
+    failedManifest, 'recover', failedModule], { stdio: 'ignore' });
+  await waitUntil(() => failedWatchdog.exitCode !== null);
+  assert.notEqual(failedWatchdog.exitCode, 0); assert(fs.existsSync(failedManifest));
+  console.log('PASS failed recovery exits unsuccessfully and retains the manifest instead of reporting false success');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   fs.rmdirSync(directory, { recursive: true });
 });

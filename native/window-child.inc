@@ -208,7 +208,17 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
     HWND parent = GetParent(hwnd);
     if (currentToken != token || (parent && parent != surface && parent != owner && parent != GetDesktopWindow())) return failed("identity");
     ShowWindow(hwnd, SW_HIDE);
-    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && !multrinParent(hwnd, NULL)) return failed("SetParent");
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow()) {
+        if (!multrinParent(hwnd, NULL)) {
+            // A terminated host can leave a valid foreign HWND attached to a
+            // destroyed parent/input queue. Convert to its original top-level
+            // type before retrying the documented desktop reparent operation.
+            // This fallback is restricted to our tagged orphan, never a live
+            // foreign parent or an unrelated HWND.
+            if (IsWindow(surface) || IsWindow(multrinHwnd(entry.Get("host"))) ||
+                !multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE) || !multrinParent(hwnd, NULL)) return failed("SetParent");
+        }
+    }
     if (!multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE)) return failed("style");
     if (!multrinLong(hwnd, GWL_EXSTYLE, exStyle)) return failed("extended style");
     if (GetWindow(hwnd, GW_OWNER) != owner && !multrinLong(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner)))
@@ -218,7 +228,8 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
         bounds.Get("width").As<Napi::Number>().Int32Value(), bounds.Get("height").As<Napi::Number>().Int32Value(),
         SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) return failed("bounds");
     ShowWindow(hwnd, (original & WS_MINIMIZE) ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
-    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetWindow(hwnd, GW_OWNER) != owner || !IsWindowVisible(hwnd))
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow() ||
+        GetWindow(hwnd, GW_OWNER) != owner || !IsWindowVisible(hwnd))
         return failed("confirmation");
     RemovePropW(hwnd, multrinChildTag);
     return Napi::Boolean::New(env, true);
