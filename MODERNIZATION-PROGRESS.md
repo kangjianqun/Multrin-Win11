@@ -1,8 +1,8 @@
 # 技术栈迁移进度
 
-**当前：1.3.1-win11.19 安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52723285174/artifacts/18228754907) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52723285174)。新增主窗口尺寸上限联动、保留客户区坐标及同步六点拖动区域。修复原生界面拖动与几何约束、初始化并发／中断回滚、首次最大化还原及初始化期间老板键；补读游戏仅交互／仅横向纵向的尺寸上限。通信中断后不抢先销毁活着的界面。
+**当前：1.3.1-win11.20 安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035/artifacts/18231708471) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035)。新增前台限定的键盘焦点交接、保留软件光标控制、应用激活状态同步，以及减少重复布局／重绘和诊断记录。保留此前尺寸限制、拖动和窗口恢复保障。
 
-158 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试、类型／编译、NSIS 打包与源码／打包后的真实窗口检查全部通过。构建源码：`ba51dc2e8affab2b47b98ab8fdcd021cac0ceecc`。仅交付 Multrin.exe 安装版，兼容性边界见 [嵌入说明](CHILD-EMBEDDING.md)。
+160 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试、类型／编译、NSIS 打包与源码／打包后的真实输入及窗口恢复检查全部通过。构建源码：`d7ce0ac6630bdab1a63d47f43ffb151ee9bf6446`。仅交付 Multrin.exe 安装版，实际游戏的帧率与独占输入仍需实测，兼容性边界见 [嵌入说明](CHILD-EMBEDDING.md)。
 
 以下为此前版本记录。
 
