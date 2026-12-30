@@ -5,7 +5,7 @@
 
 ## 下载 Windows 安装包
 
-最新测试版本 **1.3.1-win11.15**：[下载安装版](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [自动检查与构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。下载 ZIP 后解压运行 **Multrin.exe**。包含工具栏修复及独立原生承载的真实子窗口嵌入实验模式；在拖入软件前开启 **⋯ → 真实子窗口嵌入（实验）**，再开启 **允许拖入窗口**。实验模式默认关闭，具体软件和游戏仍需 Win11 实机验证。
+最新测试版本 **1.3.1-win11.16**：[下载安装版](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [自动检查与构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。下载 ZIP 后解压运行 **Multrin.exe**。本版包含混合 DPI 修复，可为不同 DPI 模式的软件创建匹配的原生标签容器。在拖入前开启 **⋯ → 真实子窗口嵌入（实验）**，再开启 **允许拖入窗口**。实验模式默认关闭，具体软件和游戏仍需 Win11 实机验证。
 
 1. 打开本仓库的 **Actions** 页面，选择 **Build Windows installer**。
 2. 打开最近一次成功（绿色）的构建。

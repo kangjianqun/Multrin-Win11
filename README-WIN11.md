@@ -18,11 +18,11 @@
 
 ## 本轮代码与构建
 
-**1.3.1-win11.16 测试安装版构建中**：不同 DPI 模式的软件改用匹配的原生标签容器，在同一屏幕上也可混合收纳；[Windows 源码与恢复检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)通过。本次已获准构建包含该修复的安装版，完成后更新下载地址；旧版 .15 不包含此修复，详见 [混合 DPI 说明](CHILD-EMBEDDING.md)。
+**1.3.1-win11.16 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。包含不同 DPI 软件无法接入的修复；每个标签容器匹配目标软件原有 DPI 模式，不修改软件的 DPI 设置。打包前后两组混合 DPI 的嵌入、切换、显隐、正常退出和界面终止恢复检查均通过。详见 [混合 DPI 说明](CHILD-EMBEDDING.md)。
 
-**1.3.1-win11.15 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。解压后运行 Multrin.exe。包含工具栏白条／图标修复和 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。实验模式默认关闭，先开启实验开关，再开启允许拖入；切回兼容模式需关闭实验开关并重启。
+**上一版 1.3.1-win11.15**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。解压后运行 Multrin.exe。包含工具栏白条／图标修复和 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。实验模式默认关闭，先开启实验开关，再开启允许拖入；切回兼容模式需关闭实验开关并重启。
 
-**上一版 1.3.1-win11.14**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
+**历史版 1.3.1-win11.14**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
 
 本版包含 Ctrl+1～Ctrl+9：按当前可见标签从左到右直接选择第 1～9 个，隐藏／正在关闭的标签不参与编号，Ctrl+9 是第九个；这些组合保留给标签切换，不能同时配置为老板键。
 
@@ -30,7 +30,7 @@
 
 详细的问题、修改和仍需处理的路径见 [CODE-REVIEW.md](CODE-REVIEW.md)，旧组件及替代方案见 [技术栈审计](MODERNIZATION-AUDIT.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
 
-本次 Windows Actions 通过 160 项回归、2 项实际界面依赖检查、完整类型检查与编译，以及只读服务／独立承载程序各 3 项 Rust 测试。原生模块重建／加载、源码真实入口、NSIS 安装包生成、打包后恢复监护和主入口均通过。打包后的实验模式确认原生承载资源齐全；实际结束界面进程后，两个软件的原始窗口及新增弹窗均保留并恢复，正常退出也通过。构建源码：`cd97d545d92423d27a3a320833c5d1c4013c6996`。
+本次 Windows Actions 通过 160 项回归、2 项实际界面依赖检查、完整类型检查与编译，以及只读服务／独立承载程序各 3 项 Rust 测试。原生模块、实际主入口、NSIS 安装包与打包后恢复检查均通过。打包后的 unaware + system、per-monitor + unaware-gdi 两组窗口完成布局、切换、老板键、正常退出和界面终止恢复；原有 Electron 窗口覆盖 per-monitor-v2。测试软件进程、未拖入窗口及新增弹窗的 DPI 均保持不变。构建源码：`625f8bfa347f8949215f8ba1d10e59673a0658b2`。
 
 真实入口检查覆盖按键录制、标签接入／切换、数字选签与隐藏过滤，以及收纳子窗口后的整组隐藏／还原。这些检查运行于 GitHub Windows Server 2022，不能代替具体游戏及 Win11 桌面的人工验收；完整迁移边界见 [MODERNIZATION-PROGRESS.md](MODERNIZATION-PROGRESS.md)。
 

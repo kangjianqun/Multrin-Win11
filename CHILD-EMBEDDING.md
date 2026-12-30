@@ -1,18 +1,18 @@
 # 真实子窗口嵌入（实验，源码功能）
 
-独立原生承载已包含在 **1.3.1-win11.15 测试安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。源码、原生程序与打包后真实应用检查均通过。旧版 win11.14 不包含此入口。实验开关默认关闭，原有兼容模式仍为默认模式。
+当前 **1.3.1-win11.16 测试安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。独立原生承载自 win11.15 引入，本版增加混合 DPI 修复；源码、原生程序、NSIS 打包及打包后真实应用检查均通过。旧版 win11.14 没有实验嵌入入口。实验开关默认关闭，原有兼容模式仍为默认模式。
 
-## 混合 DPI 修复（win11.16 构建中）
+## 混合 DPI 修复（win11.16）
 
 已发布 win11.15 要求软件与顶层承载窗口的 DPI context 相同，即使在同一屏幕上，不同软件也可能因声明的 DPI 模式不同而被拒绝。这是模式检查，不是比较两块屏幕或缩放百分比。
 
-当前源码改用 Windows `DPI_HOSTING_BEHAVIOR_MIXED`：顶层承载窗口在创建时启用混合承载；每个原生标签容器临时采用目标软件的 DPI context 创建，然后恢复线程 context。软件与其直接父容器仍需完全匹配，执行 SetParent 前再次确认；不会通过修改外部软件 DPI 模式来强行接入。
+从 win11.16 起采用 Windows `DPI_HOSTING_BEHAVIOR_MIXED`：顶层承载窗口在创建时启用混合承载；每个原生标签容器临时采用目标软件的 DPI context 创建，然后恢复线程 context。软件与其直接父容器仍需完全匹配，执行 SetParent 前再次确认；不会通过修改外部软件 DPI 模式来强行接入。
 
 容器位置使用顶层客户区的物理坐标；旧软件内部布局使用该容器的逻辑客户区单位，避免把物理像素直接当作旧软件尺寸。移出时恢复记录仍是物理桌面坐标。Microsoft 说明见 [混合 DPI 承载](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddpihostingbehavior)。
 
 [本次 Windows 源码检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)，提交 `fe62e8889a9879f58ff8ee325ac37fc916ffa2ed`：160 项回归与所有原有检查通过。实际独立进程分别使用 unaware + system、per-monitor + unaware-gdi 两组窗口，同一宿主中验证布局、缩放／最大化、切换、老板键、正常退出及实际结束 Electron 后的恢复。原有 Electron 窗口继续覆盖 per-monitor-v2；额外核对软件进程、同进程未拖入的窗口及新弹窗，DPI 状态均保持原样。
 
-新增 `multrin-dpi-probe.exe` 仅供自动检查使用，不加入安装资源。本次已获准构建 win11.16 安装版，正在运行构建与打包后检查；旧版 .15 不包含此修复。Windows Server 自动检查不能代替真实软件、125%／150% 显示缩放及多屏移动的 Win11 实测。
+新增 `multrin-dpi-probe.exe` 仅供自动检查使用，不加入安装资源。win11.16 已通过打包后检查并生成安装包，旧版 .15 不包含此修复。Windows Server 自动检查不能代替真实软件、125%／150% 显示缩放及多屏移动的 Win11 实测。
 
 ## 使用与模式切换
 
@@ -74,3 +74,9 @@ Electron 界面与软件容器是平级分支。界面进程退出时，承载�
 ## win11.15 安装包检查
 
 [本次构建](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)，源码 `cd97d545d92423d27a3a320833c5d1c4013c6996`：160 项回归、两组各 3 项 Rust 测试及全部源码检查通过，生成 Windows x64 NSIS 安装包 Multrin.exe。打包后检查确认原生承载程序、恢复脚本和图标资源完整，并从实际打包的 Multrin.exe 启动两轮实验嵌入测试：终止界面后的原始软件窗口／新增所属弹窗恢复通过，正常退出释放通过。安装包在所有检查成功后才上传；不提供便携版。尚未替代真实第三方软件的 Win11 人工验收。
+
+## win11.16 安装包检查
+
+[构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)，源码 `625f8bfa347f8949215f8ba1d10e59673a0658b2`：160 项回归、界面、原生程序与所有源码检查通过，生成 Windows x64 NSIS 安装包 Multrin.exe。
+
+打包后的实际主入口和恢复监护检查通过；另外从打包的 Multrin.exe 运行两组混合 DPI 窗口：unaware + system、per-monitor + unaware-gdi。每组均验证布局／最大化、切换、老板键、正常退出和实际终止 Electron 后的原窗口及新弹窗恢复，软件进程与同进程未拖入窗口的 DPI 未变。全部通过后才上传安装包。没有提供便携版；具体第三方软件与游戏、125%／150% 缩放和多屏移动仍需 Win11 实测。
