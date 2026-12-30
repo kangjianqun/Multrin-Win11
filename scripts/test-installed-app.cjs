@@ -15,10 +15,11 @@ child.on('error', error => { clearTimeout(timer); console.error(error); process.
 child.on('exit', code => {
   clearTimeout(timer);
   try {
-    assert.equal(code, 0);
-    const checked = JSON.parse(fs.readFileSync(result, 'utf8'));
+    const checked = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result, 'utf8')) : {};
+    assert.equal(code, 0, checked.error || `Application exited with ${code} before verification completed`);
     assert(checked.ok); assert.equal(checked.observations.length, 6);
     assert(checked.recorder); assert(checked.attachSwitch);
+    assert(checked.numericRouting); assert.equal(checked.hostedVisibilityCycles, 2);
     console.log(`${source ? 'Source' : 'Packaged'} main entry passed visibility cycles, real shortcut UI, attachment and tab switching`);
   } catch (error) { console.error(error); process.exitCode = 1; }
   finally { fs.rmSync(directory, { recursive: true, force: true }); }

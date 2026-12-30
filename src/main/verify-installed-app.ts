@@ -2,6 +2,7 @@ import { strict as assert } from 'assert';
 import { writeFileSync } from 'fs';
 import { BrowserWindow } from 'electron';
 import { ProcessWindow } from './process-window';
+import { emitRendererEvent } from './renderer-events';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check: () => Promise<boolean>, description: string) {
@@ -71,11 +72,32 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
       await pause(50);
     }
     assert.equal(hostHides, 0, 'host received hide during attach or tab switching');
+    emitRendererEvent(host.webContents, 'select-tab-number', 1);
+    await until(async () => host.selectedContainer === containers[0], 'numeric selection did not reach the real host');
+    host.hideContainer(containers[0].id, containers[1].id);
+    emitRendererEvent(host.webContents, 'select-tab-number', 1);
+    await pause(100);
+    assert.equal(host.selectedContainer, containers[1], 'numbering must skip the hidden tab');
+    host.restoreHiddenContainer(containers[0].id);
+    emitRendererEvent(host.webContents, 'select-tab-number', 2);
+    await until(async () => host.selectedContainer === containers[1], 'numeric selection after restoring a tab failed');
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await controller.request(true);
+      assert.equal(host.isVisible(), false);
+      for (const window of attached) assert.equal(window.isVisible(), false, 'hosted window stayed visible during group hiding');
+      await controller.request(false);
+      assert.equal(host.isVisible(), true);
+      for (let index = 0; index < attached.length; index++) {
+        assert.equal(attached[index].isVisible(), host.selectedContainer === containers[index],
+          'group restore must reveal only the selected tab');
+      }
+    }
   } finally {
     for (const window of attached) await window.releaseForExit();
     for (const probe of probes) probe.destroy();
     host.removeListener('hide', hidden);
   }
   writeFileSync(resultFile, JSON.stringify({ ok: true, observations,
-    recorder: true, attachSwitch: true }));
+    recorder: true, attachSwitch: true, numericRouting: true, hostedVisibilityCycles: 2 }));
 }
