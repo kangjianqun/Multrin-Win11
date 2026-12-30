@@ -47,6 +47,9 @@ export class NativeWindowDriver implements WindowDriver {
     // Electron GUI thread and capture before changing any external style.
     const snapshot = await this.execute({ type: 'capture-child', entry });
     if (!snapshot?.sizing) throw new Error('无法读取软件的原始尺寸规则');
+    if (typeof process !== 'undefined' && process.argv?.some(value => value.startsWith('--verify-'))) {
+      console.log('[verify] software sizing', JSON.stringify(snapshot.sizing));
+    }
     const token = randomInt(1, 0x7fffffff);
     const surface = await host.createSurface(entry, token, TOOLBAR_HEIGHT, snapshot.sizing);
     if (!Number.isSafeInteger(surface) || surface <= 0) throw new Error('无法创建原生标签容器');

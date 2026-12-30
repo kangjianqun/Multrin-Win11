@@ -274,7 +274,9 @@ impl Host {
                 self.view = Some(identity); self.layout(); Ok(json!(true))
             }
             Command::CreateSurface { token, root, toolbar, sizing } => {
-                if self.sealed() || token == 0 || toolbar > 200 || !valid(&root) || !sizing.valid() || self.surfaces.len() >= 128 { return Err("invalid-surface"); }
+                if self.sealed() || token == 0 || toolbar > 200 || self.surfaces.len() >= 128 { return Err("invalid-surface"); }
+                if !valid(&root){return Err("invalid-software-identity");}
+                if !sizing.valid(){return Err("invalid-software-sizing");}
                 if GetWindowDpiHostingBehavior(self.window)!=DPI_HOSTING_BEHAVIOR_MIXED{return Err("mixed-dpi-hosting-unavailable");}
                 let root_window=hwnd(&root.id)?;
                 let scope=DpiScope::window(root_window)?;

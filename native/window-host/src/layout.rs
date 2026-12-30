@@ -16,8 +16,8 @@ impl Sizing {
         let dimension = |value| (1..=1_000_000).contains(&value);
         (0..=65535).contains(&self.frame_width) && (0..=65535).contains(&self.frame_height) &&
             dimension(self.width) && dimension(self.height) && dimension(self.min_width) && dimension(self.min_height) &&
-            (self.max_width == 0 || (dimension(self.max_width) && self.max_width >= self.min_width)) &&
-            (self.max_height == 0 || (dimension(self.max_height) && self.max_height >= self.min_height))
+            (self.max_width == 0 || self.max_width >= self.min_width) &&
+            (self.max_height == 0 || self.max_height >= self.min_height)
     }
     pub fn fit(&self, viewport_width:i32, viewport_height:i32, scroll_x:i32, scroll_y:i32)->Plan {
         let fit = |available:i32, original:i32, minimum:i32, maximum:i32| {
@@ -76,5 +76,9 @@ mod tests {
     #[test] fn retained_software_scrollbars_do_not_reduce_its_original_client_size() {
         let mut s=sizing();s.fixed=true;s.frame_width=17;
         let p=s.fit(1000,800,0,0);assert_eq!(p.width,657);assert_eq!(p.height,480);
+    }
+    #[test] fn large_application_maximum_sentinels_do_not_force_large_allocations_or_reject_valid_windows() {
+        let mut s=sizing();s.max_width=i32::MAX;s.max_height=i32::MAX;
+        assert!(s.valid());let p=s.fit(900,650,0,0);assert_eq!((p.width,p.height),(900,650));
     }
 }
