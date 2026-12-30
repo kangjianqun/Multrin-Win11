@@ -32,6 +32,10 @@ export class ProcessWindow {
   private attachmentAttempted = false;
 
   public get isEmbedded() { return !!this.entry?.embedding; }
+  public get hostedSurface() {
+    const embedding=this.entry?.embedding;
+    return embedding?{id:embedding.surface,token:embedding.token}:undefined;
+  }
 
   private enqueue(operation: () => Promise<void>) {
     const result = this.operationTail.catch(() => {}).then(operation);

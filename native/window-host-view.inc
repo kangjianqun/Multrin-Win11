@@ -73,17 +73,6 @@ Napi::Boolean multrinDetachHostView(const Napi::CallbackInfo& info) {
     return Napi::Boolean::New(info.Env(),restored);
 }
 
-Napi::Boolean multrinBeginWindowMove(const Napi::CallbackInfo& info) {
-    HWND window = multrinHwnd(info[0]); DWORD pid = 0; GetWindowThreadProcessId(window, &pid);
-    // No foreign software can be moved through the renderer command. Before
-    // first attachment the UI itself is top-level; afterwards use ONLY root.
-    if (!IsWindow(window) || (GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD) ||
-        (pid != GetCurrentProcessId() && !GetPropW(window, L"Multrin.Host.Session.v1")) ||
-        !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return Napi::Boolean::New(info.Env(), false);
-    POINT point{}; GetCursorPos(&point); ReleaseCapture();
-    return Napi::Boolean::New(info.Env(), PostMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(point.x, point.y)) != FALSE);
-}
-
 Napi::Number multrinHostedFrameHit(const Napi::CallbackInfo& info) {
     HWND window=multrinHwnd(info[0]);
     if(!GetPropW(window,L"Multrin.Host.Session.v1")&&!GetPropW(window,multrinViewParent))return Napi::Number::New(info.Env(),0);

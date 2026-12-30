@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate client origin and root size caps
 
 on:
+  push:
+    branches: ['codex/client-origin-caps-check']
   workflow_dispatch:
     inputs:
       installer:

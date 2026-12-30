@@ -48,9 +48,6 @@ export function registerDesktopIpc(options: {
       return { ok: true };
     }
     switch (command.action) {
-      case 'move-window':
-        if (role !== 'app') throw new Error('该操作只能在主窗口执行');
-        return { ok: host.beginMove() };
       case 'toggle-menu': host.menu.toggle(); break;
       case 'show-hidden-tabs': legacy(`show-hidden-tabs-${host.id}`); break;
       case 'set-attaching': legacy(`toggle-attaching-${host.id}`, command.value); break;

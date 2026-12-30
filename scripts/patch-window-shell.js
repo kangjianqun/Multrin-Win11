@@ -15,7 +15,7 @@ module.exports = function patchWindowShell(directory) {
     fs.writeFileSync(file, source);
   }
   // Retire the unsafe Electron-owned surface API when upgrading a checkout.
-  source=source.replace(/^\s*exports\.Set\("(?:createChildSurface|positionChildSurface|destroyChildSurface)",[^\n]*\n/gm,'');
+  source=source.replace(/^\s*exports\.Set\("(?:createChildSurface|positionChildSurface|destroyChildSurface|beginWindowMove)",[^\n]*\n/gm,'');
   // Also upgrade an already patched checkout; npm run rebuild may be repeated.
   if (!source.includes('exports.Set("showHostedWindowAsync"')) {
     const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
@@ -38,8 +38,7 @@ module.exports = function patchWindowShell(directory) {
     focusChildWindow: 'multrinFocusChild', inspectChildWindow: 'multrinInspectChild',
     attachHostView: 'multrinAttachHostView', detachHostView: 'multrinDetachHostView', sealChildSurface: 'multrinSealSurface',
     isChildSurfaceSealed: 'multrinSurfaceSealed', finishChildRelease: 'multrinFinishChildRelease',
-    hostedFrameHit: 'multrinHostedFrameHit', scrollChildSurface: 'multrinScrollSurface',
-    beginWindowMove: 'multrinBeginWindowMove' })) {
+    hostedFrameHit: 'multrinHostedFrameHit', scrollChildSurface: 'multrinScrollSurface' })) {
     if (!source.includes(`exports.Set("${name}"`)) {
       source = source.replace(/Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/,
         match => `${match}\n    exports.Set("${name}", Napi::Function::New(env, ${fn}));`);

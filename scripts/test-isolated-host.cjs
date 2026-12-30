@@ -59,10 +59,25 @@ app.whenReady().then(async()=>{
         originalDpi,sizingMode:sizingPair?.[index]||'free',originalClient:addon.inspectChildWindow(info.handle),sentinel:info.sentinel,processAwareness:info.processAwareness});
     }
     for(const normalClose of [false,true]) {
-    fs.rmSync(resultFile,{force:true});
+    for(const file of [resultFile,`${resultFile}.view`,`${resultFile}.go`])fs.rmSync(file,{force:true});
     const ui=spawn(executable,[...entryArguments,'--verify-isolated-host',`--verify-result=${resultFile}`,
       `--verify-foreign-windows=${JSON.stringify(roots)}`,`--verify-host-exit=${normalClose?'close':'crash'}`],{env:environment,stdio:'inherit',windowsHide:true});
     children.push(ui);
+    await until(()=>fs.existsSync(`${resultFile}.view`)||ended(ui),'empty UI did not become ready',20000);
+    assert(fs.existsSync(`${resultFile}.view`),'UI exited before showing the drag handle');
+    if(dpiPair) {
+      const empty=JSON.parse(fs.readFileSync(`${resultFile}.view`,'utf8'));assert.equal(empty.pid,ui.pid);
+      const before=addon.inspectChildWindow(empty.id),probe=children[1];
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('empty UI native drag timed out')),10000);
+        probe.once('message',value=>{clearTimeout(timer);assert.equal(value.event,'drag-complete');resolve();});
+        probe.send({action:'drag-toolbar',target:empty.id});
+      });
+      await until(()=>{const now=addon.inspectChildWindow(empty.id);return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;},
+        'six-dot dragging failed before any software was attached');
+      console.log('EMPTY UI REAL INPUT: native six-dot caption moved the original top-level window');
+    }
+    fs.writeFileSync(`${resultFile}.go`,'ready');
     await until(()=>fs.existsSync(resultFile)||ended(ui),'isolated application did not finish checks',60000);
     const result=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')):{};
     assert(result.ok,result.error||`UI exited before ready: ${ui.exitCode}`);
@@ -95,6 +110,8 @@ app.whenReady().then(async()=>{
       const click=await input('click');assert.equal(click.event,'click');
       assert(Math.abs(click.x-click.cursorX)<=1&&Math.abs(click.y-click.cursorY)<=1,JSON.stringify(click));
       assert(Math.abs(click.x-24)<=1&&Math.abs(click.y-36)<=1,JSON.stringify(click));
+      assert(Math.abs(click.x-click.cachedX)<=1&&Math.abs(click.y-click.cachedY)<=1,
+        `cached game client origin changed after embedding: ${JSON.stringify(click)}`);
       console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
     }
     let dialog;

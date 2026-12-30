@@ -1,7 +1,8 @@
 use super::*;
 use std::{cell::{RefCell,Cell}, collections::HashMap, mem::zeroed, ptr::{null, null_mut}, process::{Child, Command as Process}, time::{Duration, Instant}};
 use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW, COLOR_APPWORKSPACE, MonitorFromWindow, GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW, COLOR_APPWORKSPACE, MonitorFromWindow, GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        CreateRectRgn,CombineRgn,DeleteObject,SetWindowRgn,RGN_OR},
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
     UI::{Controls::{ShowScrollBar,SetScrollInfo},HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,GetSystemMetricsForDpi,
@@ -17,6 +18,8 @@ const HOST_TAG: &str = "Multrin.Host.Session.v1";
 const SURFACE_TAG: &str = "Multrin.Surface.Session.v1";
 const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
 const WRITER_TAG: &str = "Multrin.Surface.Writer.v1";
+const CAP_WIDTH:&str="Multrin.MaxClient.Width.v1";
+const CAP_HEIGHT:&str="Multrin.MaxClient.Height.v1";
 thread_local! { static HOST: RefCell<Option<Host>> = const { RefCell::new(None) }; }
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
 struct DpiScope(HANDLE);
@@ -77,10 +80,20 @@ unsafe fn state(window: HWND) -> Value {
 struct Surface {
     window: HWND, token: u32, toolbar: u32, sizing:Sizing,
     scroll_x:Cell<i32>,scroll_y:Cell<i32>,sequence:Cell<usize>,last_plan:RefCell<Option<layout::Plan>>,
+    last_clip:Cell<Option<[i32;9]>>,
 }
 unsafe fn frame_border(window:HWND)->(i32,i32) {
     let dpi=GetDpiForWindow(window).max(96);let padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,dpi);
     (GetSystemMetricsForDpi(SM_CXSIZEFRAME,dpi)+padding,GetSystemMetricsForDpi(SM_CYSIZEFRAME,dpi)+padding)
+}
+unsafe fn client_caps(window:HWND)->(i32,i32){(prop(window,CAP_WIDTH) as i32,prop(window,CAP_HEIGHT) as i32)}
+unsafe fn work_area(window:HWND)->Option<MONITORINFO>{
+    let mut info:MONITORINFO=zeroed();info.cbSize=std::mem::size_of::<MONITORINFO>() as u32;
+    (GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mut info)!=0).then_some(info)
+}
+unsafe fn capped_bounds(window:HWND,width:i32,height:i32)->(i32,i32){
+    let(w,h)=client_caps(window);let(bx,by)=frame_border(window);
+    (if w>0{width.min(w+2*bx)}else{width},if h>0{height.min(h+by)}else{height})
 }
 unsafe fn frame_hit(window:HWND,point:LPARAM)->LRESULT {
     if IsZoomed(window)!=0{return HTCLIENT as isize;}
@@ -115,10 +128,27 @@ unsafe fn layout_surface(surface:&Surface) {
     GetClientRect(surface.window,&mut client);
     let plan=surface.sizing.fit(client.right,client.bottom,surface.scroll_x.get(),surface.scroll_y.get());
     surface.scroll_x.set(plan.scroll_x);surface.scroll_y.set(plan.scroll_y);
-    for (axis,size,page,pos) in [(SB_HORZ,plan.width,client.right,plan.scroll_x),(SB_VERT,plan.height,client.bottom,plan.scroll_y)] {
+    for (axis,size,page,pos) in [(SB_HORZ,plan.content_width,client.right,plan.scroll_x),(SB_VERT,plan.content_height,client.bottom,plan.scroll_y)] {
         let info=SCROLLINFO{cbSize:std::mem::size_of::<SCROLLINFO>() as u32,fMask:SIF_RANGE|SIF_PAGE|SIF_POS,
             nMin:0,nMax:size-1,nPage:page.max(1) as u32,nPos:pos,nTrackPos:0};
         SetScrollInfo(surface.window,axis,&info,1);
+    }
+    // Clip only our OWN surface. The external HWND keeps its frame and any
+    // existing application region, preserving cached client/input offsets.
+    let left=(plan.x+surface.sizing.crop_left).clamp(0,client.right.max(0));
+    let top=(plan.y+surface.sizing.crop_top).clamp(0,client.bottom.max(0));
+    let right=(plan.x+surface.sizing.crop_left+plan.content_width).clamp(left,client.right.max(left));
+    let bottom=(plan.y+surface.sizing.crop_top+plan.content_height).clamp(top,client.bottom.max(top));
+    let full_width=client.right+if vertical{bar_w}else{0};let full_height=client.bottom+if horizontal{bar_h}else{0};
+    let clip=[left,top,right,bottom,client.right,client.bottom,full_width,full_height,GetDpiForWindow(GetParent(surface.window)) as i32];
+    if surface.last_clip.get()!=Some(clip) {
+        let region=CreateRectRgn(left,top,right,bottom);
+        if !region.is_null() {
+            for (x,y,r,b) in [(client.right,0,full_width,full_height),(0,client.bottom,full_width,full_height)] {
+                if r>x&&b>y {let bar=CreateRectRgn(x,y,r,b);if !bar.is_null(){CombineRgn(region,region,bar,RGN_OR);DeleteObject(bar);}}
+            }
+            if SetWindowRgn(surface.window,region,1)!=0{surface.last_clip.set(Some(clip));}else{DeleteObject(region);}
+        }
     }
     if !publish_plan(surface,&plan){return;}
     let child=GetWindow(surface.window,GW_CHILD);
@@ -158,6 +188,7 @@ struct Host {
     window: HWND, parent: HANDLE, parent_id: u32, recovery: Recovery, session: String,
     view: Option<Identity>, surfaces: HashMap<usize, Surface>, disconnected: bool,
     recovery_job: Option<Child>, recovery_ok: bool, retry: Instant, last_state: Value,
+    active:Option<usize>,
 }
 impl Drop for Host { fn drop(&mut self) { unsafe { CloseHandle(self.parent); } } }
 impl Host {
@@ -188,7 +219,7 @@ impl Host {
         ShowWindow(window, SW_HIDE); // Consume STARTUPINFO's initial show state.
         let host = Self { window, parent: process, parent_id: parent.process_id, recovery, session,
             view: None, surfaces: HashMap::new(), disconnected: false, recovery_job: None,
-            recovery_ok: false, retry: Instant::now(), last_state: Value::Null };
+            recovery_ok: false, retry: Instant::now(), last_state: Value::Null,active:None };
         host.icon(&icon);
         Ok(host)
     }
@@ -208,8 +239,38 @@ impl Host {
             output(json!({"version":VERSION,"session":self.session,"event":"state","state":current}));
         }
     }
+    unsafe fn apply_limits(&self) {
+        let mut limits=(0,0);
+        if let Some(surface)=self.active.and_then(|id|self.surfaces.get(&id)) {
+            let(w,h)=surface.sizing.maximum_content();let dpi=GetDpiForWindow(self.window).max(96) as i64;
+            let source=GetDpiForWindow(surface.window).max(96) as i64;
+            let scale=|value:i32|if value==0{0}else{((value as i64*dpi+source-1)/source).min(i32::MAX as i64) as i32};
+            limits=(scale(w),if h==0{0}else{scale(h)+(surface.toolbar as i64*dpi/96) as i32});
+        }
+        for(tag,value) in [(CAP_WIDTH,limits.0),(CAP_HEIGHT,limits.1)] {
+            if value==0{RemovePropW(self.window,wide(tag).as_ptr());}else{SetPropW(self.window,wide(tag).as_ptr(),value as usize as HANDLE);}
+        }
+        let mut current:RECT=zeroed();GetWindowRect(self.window,&mut current);
+        let mut next=current;
+        if IsZoomed(self.window)!=0 {
+            if let Some(monitor)=work_area(self.window) {
+                let work=monitor.rcWork;let (bx,by)=frame_border(self.window);
+                let capped_x=limits.0>0&&limits.0<work.right-work.left;
+                let capped_y=limits.1>0&&limits.1<work.bottom-work.top;
+                next.left=work.left-if capped_x{0}else{bx};next.top=work.top-if capped_y{0}else{by};
+                next.right=next.left+if capped_x{limits.0+2*bx}else{work.right-work.left+2*bx};
+                next.bottom=next.top+if capped_y{limits.1+by}else{work.bottom-work.top+2*by};
+            }
+        }else{
+            let(w,h)=capped_bounds(self.window,current.right-current.left,current.bottom-current.top);
+            next.right=next.left+w;next.bottom=next.top+h;
+        }
+        if (next.left,next.top,next.right,next.bottom)!=(current.left,current.top,current.right,current.bottom){
+            SetWindowPos(self.window,null_mut(),next.left,next.top,next.right-next.left,next.bottom-next.top,SWP_NOZORDER|SWP_NOACTIVATE);}
+    }
     unsafe fn layout(&self) {
         if IsIconic(self.window) != 0 { return; }
+        self.apply_limits();
         let mut rect: RECT = zeroed(); GetClientRect(self.window, &mut rect);
         if let Some(view) = &self.view {
             if let Ok(view) = hwnd(&view.id) {if GetParent(view)==self.window {
@@ -303,7 +364,7 @@ impl Host {
                 }
                 if SetPropW(surface, wide(SURFACE_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(surface); return Err("surface-tag-failed"); }
                 self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar,sizing,
-                    scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None)}); self.layout();
+                    scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None),last_clip:Cell::new(None)}); self.layout();
                 Ok(json!({"surface":(surface as usize).to_string()}))
             }
             Command::DestroySurface { surface, token } => {
@@ -311,11 +372,23 @@ impl Host {
                 let surface = self.surfaces.get(&id).ok_or("unknown-surface")?;
                 if surface.token != token || !GetWindow(surface.window, GW_CHILD).is_null() || writer_alive(surface.window) { return Err("surface-still-in-use"); }
                 if DestroyWindow(surface.window) == 0 { return Err("destroy-surface-failed"); } self.surfaces.remove(&id);
+                if self.active==Some(id){self.active=None;self.layout();}
                 Ok(json!(true))
+            }
+            Command::SelectSurface {surface,token}=>{
+                if self.sealed(){return Err("recovering");}
+                self.active=match surface {
+                    None if token==0=>None,
+                    Some(id)=>{let id=hwnd(&id)? as usize;let s=self.surfaces.get(&id).ok_or("unknown-surface")?;
+                        if token==0||s.token!=token{return Err("invalid-surface-token");}Some(id)},
+                    _=>return Err("invalid-surface-token"),
+                };
+                self.layout();Ok(state(self.window))
             }
             Command::Bounds { bounds } => {
                 if self.sealed() || bounds.width < 200 || bounds.height < 100 { return Err("invalid-bounds"); }
-                SetWindowPos(self.window, null_mut(), bounds.x, bounds.y, bounds.width, bounds.height, SWP_NOZORDER | SWP_NOACTIVATE);
+                let(width,height)=capped_bounds(self.window,bounds.width,bounds.height);
+                SetWindowPos(self.window, null_mut(), bounds.x, bounds.y, width,height, SWP_NOZORDER | SWP_NOACTIVATE);
                 self.layout(); Ok(state(self.window))
             }
             Command::Title { title } => { if title.len()>800 { return Err("invalid-title"); } SetWindowTextW(self.window, wide(&title).as_ptr()); Ok(json!(true)) }
@@ -349,8 +422,13 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
             if IsZoomed(window)!=0 {
                 // Windows can maximize the outer resize frame beyond the
                 // monitor edges. The actual content must stay in rcWork.
-                let mut monitor:MONITORINFO=zeroed();monitor.cbSize=std::mem::size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mut monitor)!=0{*rect=monitor.rcWork;}
+                if let Some(monitor)=work_area(window){
+                    let work=monitor.rcWork;let(w,h)=client_caps(window);let(bx,by)=frame_border(window);
+                    if w>0&&w<work.right-work.left{rect.left+=bx;rect.right-=bx;}
+                    else{rect.left=rect.left.max(work.left);rect.right=rect.right.min(work.right);}
+                    if h>0&&h<work.bottom-work.top{rect.bottom-=by;}
+                    else{rect.top=rect.top.max(work.top);rect.bottom=rect.bottom.min(work.bottom);}
+                }
             }else{
                 let (bx,by)=frame_border(window);rect.left+=bx;rect.right-=bx;rect.bottom-=by;
             }
@@ -361,7 +439,15 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
             let result=DefWindowProcW(window,message,wparam,lparam);
             let info=&mut *(lparam as *mut MINMAXINFO);
             let dpi=GetDpiForWindow(window).max(96) as i32;
-            info.ptMinTrackSize.x=200*dpi/96;info.ptMinTrackSize.y=100*dpi/96;return result;
+            let(w,h)=client_caps(window);let(bx,by)=frame_border(window);
+            info.ptMinTrackSize.x=200*dpi/96;info.ptMinTrackSize.y=100*dpi/96;
+            if w>0{info.ptMaxTrackSize.x=w+2*bx;info.ptMinTrackSize.x=info.ptMinTrackSize.x.min(info.ptMaxTrackSize.x);}
+            if h>0{info.ptMaxTrackSize.y=h+by;info.ptMinTrackSize.y=info.ptMinTrackSize.y.min(info.ptMaxTrackSize.y);}
+            if let Some(monitor)=work_area(window){let work=monitor.rcWork;
+                if w>0&&w<work.right-work.left{info.ptMaxSize.x=w+2*bx;info.ptMaxPosition.x=work.left-monitor.rcMonitor.left;}
+                if h>0&&h<work.bottom-work.top{info.ptMaxSize.y=h+by;info.ptMaxPosition.y=work.top-monitor.rcMonitor.top;}
+            }
+            return result;
         }
         SURFACE_SCROLL => {
             HOST.with(|state| {if let Ok(state)=state.try_borrow(){if let Some(host)=state.as_ref(){

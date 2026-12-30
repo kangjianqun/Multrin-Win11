@@ -51,8 +51,8 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   await assert.rejects(request({action:'set-attaching',value:'yes'}));
   console.log('PASS main IPC verifies the exact sender and independently validates payloads');
   await assert.rejects(request({action:'move-window'},menu));
-  assert.equal((await request({action:'move-window'})).ok,true);assert.equal(calls.at(-1),'move');
-  console.log('PASS explicit native move command targets the owning main window and rejects menu senders');
+  await assert.rejects(request({action:'move-window'}));
+  console.log('PASS obsolete asynchronous move commands are rejected; dragging uses native caption messages');
   let settled=false; const boot=request({action:'bootstrap'}).then(value=>{settled=true;return value;});
   await Promise.resolve(); assert.equal(settled,false);
   settings.isLoaded=true; settings.emit('load');

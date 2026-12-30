@@ -14,7 +14,7 @@ export type DesktopCommand =
   | { action: 'bootstrap' }
   | { action: 'select-tab' | 'detach-tab' | 'tab-menu'; id: number }
   | { action: 'hide-tab'; id: number; nextId?: number | null }
-  | { action: 'toggle-menu' | 'show-hidden-tabs' | 'hide-to-tray' | 'change-icon' | 'get-title' | 'move-window' }
+  | { action: 'toggle-menu' | 'show-hidden-tabs' | 'hide-to-tray' | 'change-icon' | 'get-title' }
   | { action: 'set-attaching' | 'set-theme'; value: boolean }
   | { action: 'set-title' | 'set-boss-key'; value: string }
   | { action: 'begin-recording' | 'end-recording' }
@@ -32,7 +32,7 @@ export function isDesktopCommand(value: unknown): value is DesktopCommand {
   const command = value as Record<string, unknown>;
   switch (command.action) {
     case 'bootstrap': case 'toggle-menu': case 'show-hidden-tabs': case 'hide-to-tray':
-    case 'change-icon': case 'get-title': case 'begin-recording': case 'end-recording': case 'move-window': return true;
+    case 'change-icon': case 'get-title': case 'begin-recording': case 'end-recording': return true;
     case 'select-tab': case 'detach-tab': case 'tab-menu': return id(command.id);
     case 'hide-tab': return id(command.id) && (command.nextId == null || id(command.nextId));
     case 'set-attaching': case 'set-theme': return typeof command.value === 'boolean';

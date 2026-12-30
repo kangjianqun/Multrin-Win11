@@ -24,6 +24,7 @@ enum Command {
     View { identity: Identity },
     CreateSurface { token: u32, root: Identity, toolbar: u32, sizing: Sizing },
     DestroySurface { surface: String, token: u32 },
+    SelectSurface { surface: Option<String>, token: u32 },
     Bounds { bounds: Bounds },
     Title { title: String }, Icon { path: String },
     Control { operation: Control }, State, Close,
@@ -83,5 +84,7 @@ mod tests {
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":1,"type":"close"})).is_ok());
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":2,"type":"destroy-surface","surface":"100","token":42})).is_ok());
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":3,"type":"destroy-surface","surface":"100"})).is_err());
+        assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":4,"type":"select-surface","surface":null,"token":0})).is_ok());
+        assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":5,"type":"select-surface","surface":"100"})).is_err());
     }
 }

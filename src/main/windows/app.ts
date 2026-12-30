@@ -818,6 +818,7 @@ export class AppWindow extends DesktopWindow {
       await this.nativeHostStarting.catch(error => windowRecovery.log(`visibility waited for UI setup: ${error.message}`));
     }
     if (this.isolatedHost) {
+      if (visible) await this.syncSizeLimits();
       const result = await this.isolatedHost.control(visible ? (this.maximizeOnFirstShow ? 'maximize' : 'show') : 'hide');
       if (visible) this.maximizeOnFirstShow = false;
       if (result.visible !== visible) throw new Error('独立承载显隐未确认');
@@ -862,7 +863,7 @@ export class AppWindow extends DesktopWindow {
       this.selectedContainer = null;
       const visible = this.containers.filter((item) => !this.hiddenContainers.has(item.id));
       const next = visible.find((item) => item.id === nextId) || visible[0];
-      try { if (next) this.selectContainer(next); else this.focus(); }
+      try { if (next) this.selectContainer(next); else {this.refreshSizeLimits();this.focus();} }
       finally { this.publishHiddenState(); }
     } else this.publishHiddenState();
   }
@@ -890,6 +891,7 @@ export class AppWindow extends DesktopWindow {
     const previous = this.selectedContainer;
     this.isSwitchingContainer = true;
     this.selectedContainer = container;
+    this.refreshSizeLimits();
     try {
       if (previous) previous.hideWindows('switch');
       container.showWindows();
@@ -899,6 +901,7 @@ export class AppWindow extends DesktopWindow {
       emitRendererEvent(this.webContents, 'select-tab', container.id);
     } catch (error) {
       this.selectedContainer = previous;
+      this.refreshSizeLimits();
       // A failed switch must not leave both the old and new app hidden.
       try { container.hideWindows(); } catch (restoreError) { console.error(restoreError); }
       try { if (previous) previous.showWindows(); } catch (restoreError) { console.error(restoreError); }
@@ -937,7 +940,17 @@ export class AppWindow extends DesktopWindow {
       this.selectedContainer = visible.find((item) => this.containers.indexOf(item) >= index) || visible[visible.length - 1];
     }
     if (wasHidden || deferSelection) this.publishHiddenState();
+    if (wasSelected) this.refreshSizeLimits();
 
+  }
+
+  private syncSizeLimits() {
+    const selected=this.selectedContainer;
+    const surface=selected&&!this.hiddenContainers.has(selected.id)?selected.windows[0]?.hostedSurface:undefined;
+    return this.isolatedHost?.selectSurface(surface)||Promise.resolve();
+  }
+  private refreshSizeLimits() {
+    this.syncSizeLimits().catch(error=>windowRecovery.log(`active window size limits: ${error.message}`));
   }
 
   public getHandle = () => {

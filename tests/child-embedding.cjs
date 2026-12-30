@@ -135,11 +135,12 @@ const settle = () => new Promise(setImmediate);
     fs.writeFileSync(path.join(dir, 'lib/windows.cc'), 'Napi::Object Init (Napi::Env env, Napi::Object exports) { return exports; }');
     const patch = require('../scripts/patch-window-shell'); patch(dir); patch(dir);
     const source = fs.readFileSync(path.join(dir, 'lib/windows.cc'), 'utf8');
-    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface', 'beginWindowMove', 'detachHostView']) {
+    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface', 'detachHostView']) {
       assert.equal(source.split(`exports.Set("${name}"`).length - 1, 1);
     }
     assert(fs.existsSync(path.join(dir, 'lib/multrin-window-child.inc')));
     assert(!source.includes('exports.Set("createChildSurface"'));
+    assert(!source.includes('exports.Set("beginWindowMove"'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   console.log('PASS native embedding patch installs and upgrades idempotently with the child implementation included');
 })().catch(error => { console.error(error); process.exitCode = 1; });

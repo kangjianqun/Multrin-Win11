@@ -21,7 +21,7 @@ export const StyledToolbar = styled.div`
 `;
 
 export const WindowDragHandle = styled.div`
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
   flex: 0 0 56px;
   height: 100%;
   display: flex;

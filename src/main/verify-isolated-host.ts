@@ -1,6 +1,6 @@
 import { app, screen } from 'electron';
 import { strict as assert } from 'node:assert';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, existsSync } from 'node:fs';
 import { ProcessWindow } from './process-window';
 import { settings } from '.';
 import { NativeHost } from './native-host';
@@ -19,6 +19,14 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const roots = JSON.parse(app.commandLine.getSwitchValue('verify-foreign-windows'));
   assert(Array.isArray(roots) && roots.length === 2);
   const viewHandle = host.getHandle(), windows: ProcessWindow[] = [], containers: any[] = [];
+  let toolbarReady=false;
+  for(let i=0;i<100&&!toolbarReady;i++){
+    toolbarReady=await host.webContents.executeJavaScript(`!!document.querySelector('[aria-label="移动主窗口"]')`);
+    if(!toolbarReady)await pause(30);
+  }
+  assert(toolbarReady);host.nativeWindow.show();host.nativeWindow.focus();
+  writeFileSync(`${resultFile}.view`,JSON.stringify({id:viewHandle,pid:process.pid}));
+  await until(()=>existsSync(`${resultFile}.go`),'supervisor did not check the empty native drag handle');
   const originalView=addon.inspectChildWindow(viewHandle);
   const request=NativeHost.prototype.request;
   let reached:()=>void,rejectHandshake:(error:Error)=>void,failedRoot:number;
@@ -129,12 +137,14 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       const sizing=entry.embedding.sizing;
       const width=sizing.fixed?sizing.width:Math.max(sizing.minWidth,Math.min(surface.logicalClientWidth-(sizing.frameWidth||0),sizing.maxWidth||Infinity));
       const height=sizing.fixed?sizing.height:Math.max(sizing.minHeight,Math.min(surface.logicalClientHeight-(sizing.frameHeight||0),sizing.maxHeight||Infinity));
-      const outerWidth=width+(sizing.frameWidth||0),outerHeight=height+(sizing.frameHeight||0);
-      const x=Math.max(0,Math.floor((surface.logicalClientWidth-outerWidth)/2));
-      const y=Math.max(0,Math.floor((surface.logicalClientHeight-outerHeight)/2));
+      const contentWidth=width+(sizing.frameWidth||0),contentHeight=height+(sizing.frameHeight||0);
+      const outerWidth=contentWidth+(sizing.cropLeft||0)+(sizing.cropRight||0),outerHeight=contentHeight+(sizing.cropTop||0)+(sizing.cropBottom||0);
+      const x=Math.max(0,Math.floor((surface.logicalClientWidth-contentWidth)/2))-(sizing.cropLeft||0);
+      const y=Math.max(0,Math.floor((surface.logicalClientHeight-contentHeight)/2))-(sizing.cropTop||0);
       const scale=child.width/child.logicalWidth;
       return surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
         surface.height === area.height-top && child.logicalWidth===outerWidth && child.logicalHeight===outerHeight &&
+        child.logicalClientWidth===width&&child.logicalClientHeight===height&&
         Math.abs(child.x-(surface.clientX+x*scale))<=2 && Math.abs(child.y-(surface.clientY+y*scale))<=2;
     });
   }, 'software geometry violated its original client-size limits or viewport layout');
@@ -149,35 +159,55 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       assert.equal(sizing.maxWidth,680);assert.equal(sizing.maxHeight,460);
     }
   }
-  host.setBounds({ x:120, y:140, width:950, height:720 });
-  await until(() => Math.abs(host.getBounds().width-950)<=1 && Math.abs(host.getBounds().height-720)<=1,
-    'native host did not apply the requested size');
+  const selectedLimits=()=>{
+    const selected=host.selectedContainer?.windows[0];if(!selected)return{width:0,height:0};
+    const sizing=(selected as any).entry.embedding.sizing,child=addon.inspectChildWindow(selected.id);
+    const scale=child.width/child.logicalWidth;
+    const axis=(original:number,max:number,frame:number)=>{const value=sizing.fixed?original:max;return value>0&&value<=1000000?(value+frame)*scale:0;};
+    const width=axis(sizing.width,sizing.maxWidth,sizing.frameWidth||0),height=axis(sizing.height,sizing.maxHeight,sizing.frameHeight||0);
+    return{width,height:height?height+34*host.isolatedHost.state.dpi/96:0};
+  };
+  const setSize=async(width:number,height:number)=>{
+    const root=addon.inspectChildWindow(host.getHandle()),limit=selectedLimits();
+    const scale=host.isolatedHost.state.dpi/96;
+    const expectedWidth=limit.width?Math.min(width,(limit.width+root.width-root.clientWidth)/scale):width;
+    const expectedHeight=limit.height?Math.min(height,(limit.height+root.height-root.clientHeight)/scale):height;
+    host.setBounds({x:120,y:140,width,height});
+    await until(()=>Math.abs(host.getBounds().width-expectedWidth)<=2&&Math.abs(host.getBounds().height-expectedHeight)<=2,
+      `root exceeded selected software limits: ${JSON.stringify({expectedWidth,expectedHeight,limit})}`);
+  };
+  await setSize(950,720);
   await verifyLayout();verifyFrame();
   await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();verifyFrame();
   const work=screen.getDisplayMatching(host.getBounds()).workArea,maximized=host.getContentBounds();
-  assert(Math.abs(maximized.x-work.x)<=1&&Math.abs(maximized.y-work.y)<=1&&Math.abs(maximized.width-work.width)<=1&&Math.abs(maximized.height-work.height)<=1,
-    `maximized content must fit the work area: ${JSON.stringify({maximized,work,native:host.isolatedHost.state})}`);
+  const limit=selectedLimits(),scale=host.isolatedHost.state.dpi/96;
+  assert(Math.abs(maximized.width-Math.min(work.width,limit.width?limit.width/scale:Infinity))<=2&&
+    Math.abs(maximized.height-Math.min(work.height,limit.height?limit.height/scale:Infinity))<=2&&
+    maximized.x>=work.x-1&&maximized.y>=work.y-1&&maximized.x+maximized.width<=work.x+work.width+1&&maximized.y+maximized.height<=work.y+work.height+1,
+    `maximized content must respect software limits and the work area: ${JSON.stringify({maximized,work,limit,native:host.isolatedHost.state})}`);
   await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();verifyFrame();
   if(roots.some((root:any)=>root.sizingMode!=='free')) {
-    host.setBounds({x:120,y:140,width:300,height:200});
-    await until(()=>Math.abs(host.getBounds().width-300)<=1,'small host size was not applied');await verifyLayout();verifyFrame();
+    await setSize(300,200);await verifyLayout();verifyFrame();
     for(const window of windows) {
       const entry=(window as any).entry,surface=entry.embedding.surface;
       await until(()=>{const style=addon.inspectChildWindow(surface).style;return !!(style&0x00100000)&&!!(style&0x00200000);},'both viewport scrollbars must appear');
       assert(addon.scrollChildSurface(surface,entry.embedding.token,true,true));
       assert(addon.scrollChildSurface(surface,entry.embedding.token,false,true));
-      await until(()=>{const child=addon.inspectChildWindow(window.id),area=addon.inspectChildWindow(surface);return child.x<area.clientX&&child.y<area.clientY;},'native scrollbar did not reveal the overflowing software');
+      await until(()=>{const child=addon.inspectChildWindow(window.id),area=addon.inspectChildWindow(surface);return child.clientX<area.clientX&&child.clientY<area.clientY;},'native scrollbar did not reveal the overflowing software');
       assert(addon.scrollChildSurface(surface,entry.embedding.token,true,false));
       assert(addon.scrollChildSurface(surface,entry.embedding.token,false,false));
     }
-    await verifyLayout();host.setBounds({x:120,y:140,width:950,height:720});
-    await until(()=>Math.abs(host.getBounds().width-950)<=1,'large host size was not restored');await verifyLayout();
+    await verifyLayout();await setSize(950,720);await verifyLayout();
     for(const window of windows)await until(()=>!(addon.inspectChildWindow((window as any).entry.embedding.surface).style&0x00300000),'obsolete scrollbars did not disappear');
     console.log('[verify] fixed and bounded clients preserved their limits, centered and scrolled without stretching');
   }
   for (let index=0; index<6; index++) {
     const selected = index%2; host.selectContainer(containers[selected]);
     await until(() => windows[selected].isVisible() && !windows[1-selected].isVisible(), 'isolated switching visibility diverged');
+    await until(()=>{
+      const limit=selectedLimits(),area=host.isolatedHost.state.contentBounds;
+      return (!limit.width||area.width<=limit.width+2)&&(!limit.height||area.height<=limit.height+2);
+    },'tab switching left the previous software maximum on the root');
   }
   await controller.request(true); assert.equal(host.isVisible(), false);
   assert(windows.every(window => !window.isVisible()));
