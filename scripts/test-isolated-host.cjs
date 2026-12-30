@@ -73,6 +73,7 @@ app.whenReady().then(async()=>{
         probe.once('message',value=>{clearTimeout(timer);console.log('Empty caption input',JSON.stringify(value));assert.equal(value.event,'drag-complete');resolve();});
         probe.send({action:'drag-toolbar',target:empty.id,x:Math.round(empty.drag.x),y:Math.round(empty.drag.y)});
       });
+      await until(()=>{const current=addon.inspectChildWindow(empty.id);return current.x!==before.x||current.y!==before.y;},'empty UI did not process physical caption dragging',5000);
       const dragged=addon.inspectChildWindow(empty.id);
       console.log('Empty caption drag geometry',JSON.stringify({before,dragged,point:empty.drag}));
       assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
@@ -106,6 +107,7 @@ app.whenReady().then(async()=>{
       const region=result.dragRegion;assert(region&&region.width>0);
       const captionInput=await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)});
       console.log('Embedded caption input',JSON.stringify({region,...captionInput}));assert.equal(captionInput.event,'drag-complete');
+      await until(()=>{const current=addon.inspectChildWindow(Number(nativeHost.id));return current.x!==before.x||current.y!==before.y;},'native host did not process physical caption dragging',5000);
       const dragged=addon.inspectChildWindow(Number(nativeHost.id));
       console.log('Embedded caption drag geometry',JSON.stringify({before,dragged}));
       assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
