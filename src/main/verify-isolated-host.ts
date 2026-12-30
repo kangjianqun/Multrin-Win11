@@ -126,7 +126,14 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
     const point=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect();return{x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio};})()`);
     const captionX=Math.round(contentBounds.x+point.x),captionY=Math.round(contentBounds.y+point.y);
-    await until(()=>addon.hostedFrameHit(host.getHandle(),captionX,captionY)===2,'native root did not receive the registered six-dot caption');
+    try {
+      await until(()=>addon.hostedFrameHit(host.getHandle(),captionX,captionY)===2,'native root did not receive the registered six-dot caption');
+    } catch(error) {
+      console.error('Native caption registration failure',JSON.stringify({point,captionX,captionY,bounds,contentBounds,
+        root:addon.inspectChildWindow(host.getHandle()),view:addon.inspectChildWindow(viewHandle),
+        dom:await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect();return{rect:r.toJSON(),width:innerWidth,height:innerHeight,scale:devicePixelRatio};})()`)}));
+      throw error;
+    }
     assert.equal(addon.hostedFrameHit(viewHandle,captionX,captionY),2,'UI did not forward the registered caption');
     if(!host.isMaximized()) {
       const x=Math.floor(bounds.x+bounds.width/2),y=Math.floor(bounds.y+1);

@@ -3,7 +3,12 @@ import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 
 export const AttachmentErrorButton = styled.button`
   -webkit-app-region: no-drag;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
 `;
 
 

@@ -17,16 +17,20 @@ export const Toolbar = observer(() => {
   const dragRef=React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(()=>{
     const element=dragRef.current;if(!element)return undefined;
+    let previous='';
     const update=()=>{
       const r=element.getBoundingClientRect(),scale=window.devicePixelRatio;
       if(r.width<=0||r.height<=0)return;
-      desktop.request({action:'set-drag-region',region:{right:Math.max(0,Math.round((window.innerWidth-r.right)*scale)),
-        top:Math.max(0,Math.round(r.top*scale)),width:Math.round(r.width*scale),height:Math.round(r.height*scale)}})
+      const region={right:Math.max(0,Math.round((window.innerWidth-r.right)*scale)),
+        top:Math.max(0,Math.round(r.top*scale)),width:Math.round(r.width*scale),height:Math.round(r.height*scale)};
+      const key=JSON.stringify(region);if(key===previous)return;previous=key;
+      desktop.request({action:'set-drag-region',region})
         .catch(error=>{store.attachmentError=error.message;});
     };
     const observer=new ResizeObserver(update);observer.observe(element);if(element.parentElement)observer.observe(element.parentElement);
-    update();return()=>observer.disconnect();
-  },[]);
+    window.addEventListener('resize',update);
+    update();return()=>{observer.disconnect();window.removeEventListener('resize',update);};
+  });
   return (
     <StyledToolbar>
       <Tabbar />

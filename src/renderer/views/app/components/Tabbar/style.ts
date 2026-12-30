@@ -4,10 +4,12 @@ export const StyledTabbar = styled.div`
   min-width: 0;
   height: 100%;
   width: 100%;
+  flex: 1 1 0;
   position: relative;
   overflow: hidden;
   transition: 0.3s opacity, 0.3s transform;
   margin-right: 32px;
+  @media (max-width: 360px) { margin-right: 8px; }
   display: flex;
 `;
 
