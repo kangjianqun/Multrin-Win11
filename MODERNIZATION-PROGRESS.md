@@ -1,12 +1,12 @@
 # 技术栈迁移进度
 
-**当前构建**：已获准构建 1.3.1-win11.15 测试安装版，包含 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md) 与工具栏修复。此功能独立于下表 win11.14 的迁移基线，未替换只读 Rust 原型；构建与打包后检查完成后更新下载地址。
+**1.3.1-win11.15 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。包含独立原生承载的 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)、工具栏修复及标签选中状态同步修复。160 项回归、2 项界面检查、两组各 3 项 Rust 测试、NSIS 打包与打包后实际主入口／窗口恢复全部通过。源码提交：`cd97d545d92423d27a3a320833c5d1c4013c6996`。
 
 实验模式已改为独立 Rust 进程拥有真正的顶层 HWND 和标签容器，Electron 界面为平级子视图；界面退出后先释放软件，再结束原生宿主。默认关闭，切回兼容模式需关闭开关并重启。原生承载进程自身被强制结束的风险仍存在，第三方软件与 Win11 实机兼容性尚待验收。
 
 已通过的 [Windows 源码验证](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52670614711) 包括 159 项回归、2 项界面检查、原生模块编译／加载、原有模式实际主入口，以及新模式的平级结构、尺寸、切换、老板键显隐与正常退出。实际终止 Electron 后，两个软件的原始 HWND 和新出现的所属弹窗均保留并恢复，原生宿主最后退出。安装包步骤全部跳过，具体范围见 [实验说明](CHILD-EMBEDDING.md)。
 
-后续 UI 修复目前仅在源码中，尚未构建：修复严格模式下配色函数报错导致的拖入后白条，以及 SVG 地址引用和标签图标隐藏样式。通过 132 项本地回归、严格模式界面检查、完整类型检查、代码编译及浅／深主题的真实浏览器图标解码和显示检查。已补充下次 Windows 构建时的真实工具栏验证；下面的 .14 构建记录仍指上次发布版。
+工具栏配色严格模式异常、SVG 地址引用和标签图标隐藏样式已修复，包含在 .15 安装包中；打包后主入口已检查拖入后的工具栏和图标解码。下表及 .14 记录用于保留最初技术栈迁移基线。
 
 **1.3.1-win11.14 已通过 Windows 自动检查并构建安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。安装文件为 Multrin.exe，未提供便携版。构建源码提交：`bab1d7bf4d268c677472bb6ec816defdc0d6ec91`。
 
@@ -27,7 +27,7 @@
 - HWND 按实际 Buffer 宽度读取并校验安全整数；独立原型使用字符串。旧后端的混合 DPI 路径仍待原型验证后替换，不能据此宣称混合 DPI 问题已解决。
 - 保留 node-window-manager 作为默认回退。它仍间接依赖并在加载时导入 extract-file-icon，因此该原生模块暂时仍需重建，不能因业务已改用异步图标而直接删除。
 
-## 本地验证
+## win11.14 迁移基线的本地验证
 
 - `npm test`：14 组、130 项回归检查通过（包含跨进程执行器／恢复、窗口切换、录制、桥接边界与服务协议）。
 - `npm run test:renderer`：2 项实际 React/MobX/styled-components 运行和服务端渲染检查通过；不是浏览器交互或 Windows 实机测试。
@@ -36,7 +36,7 @@
 - Rust：`cargo test --locked` 3 项通过；`cargo check --locked --target x86_64-pc-windows-msvc` 通过，没有据此宣称已运行 Windows 程序。
 - 本地为 macOS；Windows 验证在 GitHub Windows Server 2022 x64 上运行。真实第三方软件、Win11 外观和实际硬件仍需人工验收。
 
-## 本次 Windows 构建验证
+## Windows 构建验证流程
 
 - 先运行所有源码／原生检查及真实应用入口，全部通过才进入 NSIS 打包；随后运行打包后恢复监护和实际主入口检查，通过后才上传安装包。
 - 真实入口包括：3 次宿主显隐循环、按键录制保存和取消、接入 2 个探针窗口、标签切换、数字选签、隐藏标签过滤、带子窗口的 2 次整组显隐循环。

@@ -1,6 +1,6 @@
 # 真实子窗口嵌入（实验，源码功能）
 
-本轮已实现独立原生承载进程，完成 Windows 源码与真实窗口验证；已获准构建 win11.15 测试安装版，正在运行构建与打包后检查。旧版 win11.14 不包含此入口。实验开关默认关闭，原有兼容模式仍为默认模式。
+独立原生承载已包含在 **1.3.1-win11.15 测试安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。源码、原生程序与打包后真实应用检查均通过。旧版 win11.14 不包含此入口。实验开关默认关闭，原有兼容模式仍为默认模式。
 
 ## 使用与模式切换
 
@@ -58,3 +58,7 @@ Electron 界面与软件容器是平级分支。界面进程退出时，承载�
 - 所有安装包、打包后检查和上传步骤均跳过。本次检查运行于 GitHub Windows Server 2022 x64，不能代替 Win11 第三方软件实测。
 
 本地 `npm test`、`npm run test:renderer`、`npm run typecheck`、`npm run build` 与 Rust 测试／Windows 交叉类型检查用于源码验证，不生成安装包。源码运行实验模式前，需在 Windows 执行 `npm run build:host` 生成原生承载程序。手动工作流取消 `installer` 可运行同样的 Windows 源码与原生验证。
+
+## win11.15 安装包检查
+
+[本次构建](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)，源码 `cd97d545d92423d27a3a320833c5d1c4013c6996`：160 项回归、两组各 3 项 Rust 测试及全部源码检查通过，生成 Windows x64 NSIS 安装包 Multrin.exe。打包后检查确认原生承载程序、恢复脚本和图标资源完整，并从实际打包的 Multrin.exe 启动两轮实验嵌入测试：终止界面后的原始软件窗口／新增所属弹窗恢复通过，正常退出释放通过。安装包在所有检查成功后才上传；不提供便携版。尚未替代真实第三方软件的 Win11 人工验收。

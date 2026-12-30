@@ -5,7 +5,7 @@
 
 ## 下载 Windows 安装包
 
-最新版本 **1.3.1-win11.14**：[下载安装版](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [自动检查与构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。下载 ZIP 后解压运行 **Multrin.exe**。Windows 自动检查通过，第三方软件和游戏仍需 Win11 实机验证。
+最新测试版本 **1.3.1-win11.15**：[下载安装版](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [自动检查与构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。下载 ZIP 后解压运行 **Multrin.exe**。包含工具栏修复及独立原生承载的真实子窗口嵌入实验模式；在拖入软件前开启 **⋯ → 真实子窗口嵌入（实验）**，再开启 **允许拖入窗口**。实验模式默认关闭，具体软件和游戏仍需 Win11 实机验证。
 
 1. 打开本仓库的 **Actions** 页面，选择 **Build Windows installer**。
 2. 打开最近一次成功（绿色）的构建。
