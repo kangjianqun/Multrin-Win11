@@ -121,7 +121,8 @@ app.whenReady().then(async()=>{
       const sizing=selected.embedding.sizing;
       if(sizing.fixed||(sizing.maxWidth>0&&sizing.maxWidth<1000000&&sizing.maxHeight>0&&sizing.maxHeight<1000000)) {
         const bounded=addon.inspectChildWindow(Number(nativeHost.id));
-        assert.equal((await input('resize-root')).event,'resize-complete');
+        const resizeInput=await input('resize-root');console.log('Root resize input',JSON.stringify(resizeInput));
+        assert.equal(resizeInput.event,'resize-complete');assert.equal(resizeInput.hitRoot,Number(nativeHost.id),'resize input missed the visible host border');
         const attempted=addon.inspectChildWindow(Number(nativeHost.id));
         const child=addon.inspectChildWindow(selected.id),viewport=addon.inspectChildWindow(selected.embedding.surface),scale=child.width/child.logicalWidth;
         const maximumWidth=((sizing.fixed?sizing.width:sizing.maxWidth)+(sizing.frameWidth||0))*scale;

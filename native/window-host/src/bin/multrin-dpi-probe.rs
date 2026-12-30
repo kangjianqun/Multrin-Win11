@@ -108,7 +108,16 @@ fn main() { unsafe {
             let dpi=GetDpiForWindow(target).max(96) as i32;
             let mut point=if drag{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
             if drag&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
-            if resizing{let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);point=POINT{x:rect.right-2,y:rect.bottom-2};ScreenToClient(target,&mut point);}
+            if resizing{
+                let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);
+                // GetWindowRect includes DWM's invisible outer margins. Hit
+                // the INNER edge of our resize frame, not the shadow beyond
+                // WindowFromPoint's visible window region.
+                let padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,dpi as u32);
+                let bx=GetSystemMetricsForDpi(SM_CXSIZEFRAME,dpi as u32)+padding;
+                let by=GetSystemMetricsForDpi(SM_CYSIZEFRAME,dpi as u32)+padding;
+                point=POINT{x:rect.right-bx,y:rect.bottom-by};ScreenToClient(target,&mut point);
+            }
             ClientToScreen(target,&mut point);
             if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
             let focus_point=if drag&&message.wParam!=0{let mut p=POINT{x:20,y:17};ClientToScreen(target,&mut p);Some(p)}else{None};
