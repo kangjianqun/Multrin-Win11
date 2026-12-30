@@ -119,14 +119,14 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert.equal(addon.inspectChildWindow(window.id).dpiMode, expected);
     assert.equal(addon.inspectChildWindow(entry.embedding.surface).dpiMode, expected);
   }
-  const verifyFrame = () => {
+  const verifyFrame = async () => {
     const {bounds,contentBounds}=host.isolatedHost.state;
     if(!host.isMaximized())assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
     const view=addon.inspectChildWindow(viewHandle);
     assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
-    const captionX=Math.round(contentBounds.x+contentBounds.width-218*host.isolatedHost.state.dpi/96);
-    const captionY=Math.round(contentBounds.y+17*host.isolatedHost.state.dpi/96);
-    assert.equal(addon.hostedFrameHit(host.getHandle(),captionX,captionY),2,'native root did not receive the registered six-dot caption');
+    const point=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect();return{x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio};})()`);
+    const captionX=Math.round(contentBounds.x+point.x),captionY=Math.round(contentBounds.y+point.y);
+    await until(()=>addon.hostedFrameHit(host.getHandle(),captionX,captionY)===2,'native root did not receive the registered six-dot caption');
     assert.equal(addon.hostedFrameHit(viewHandle,captionX,captionY),2,'UI did not forward the registered caption');
     if(!host.isMaximized()) {
       const x=Math.floor(bounds.x+bounds.width/2),y=Math.floor(bounds.y+1);
@@ -186,17 +186,17 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       `root exceeded selected software limits: ${JSON.stringify({expectedWidth,expectedHeight,limit})}`);
   };
   await setSize(950,720);
-  await verifyLayout();verifyFrame();
-  await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();verifyFrame();
+  await verifyLayout();await verifyFrame();
+  await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();await verifyFrame();
   const work=screen.getDisplayMatching(host.getBounds()).workArea,maximized=host.getContentBounds();
   const limit=selectedLimits(),scale=host.isolatedHost.state.dpi/96;
   assert(Math.abs(maximized.width-Math.min(work.width,limit.width?limit.width/scale:Infinity))<=2&&
     Math.abs(maximized.height-Math.min(work.height,limit.height?limit.height/scale:Infinity))<=2&&
     maximized.x>=work.x-1&&maximized.y>=work.y-1&&maximized.x+maximized.width<=work.x+work.width+1&&maximized.y+maximized.height<=work.y+work.height+1,
     `maximized content must respect software limits and the work area: ${JSON.stringify({maximized,work,limit,native:host.isolatedHost.state})}`);
-  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();verifyFrame();
+  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();await verifyFrame();
   if(roots.some((root:any)=>root.sizingMode!=='free')) {
-    await setSize(300,200);await verifyLayout();verifyFrame();
+    await setSize(300,200);await verifyLayout();await verifyFrame();
     for(const window of windows) {
       const entry=(window as any).entry,surface=entry.embedding.surface;
       await until(()=>{const style=addon.inspectChildWindow(surface).style;return !!(style&0x00100000)&&!!(style&0x00200000);},'both viewport scrollbars must appear');
@@ -233,7 +233,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     await assert.rejects(host.isolatedHost.request({type:'close'}),/view-still-attached/);
   }
   writeFileSync(resultFile, JSON.stringify({ ok:true, packaged:app.isPackaged, version:app.getVersion(), ui:process.pid, view:viewHandle,
-    host:host.isolatedHost.identity, entries,normalClose }));
+    host:host.isolatedHost.identity, entries,normalClose,dragRegion:host.dragRegion }));
   if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');
 }

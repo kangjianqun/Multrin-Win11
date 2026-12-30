@@ -98,12 +98,13 @@ app.whenReady().then(async()=>{
     if(dpiPair&&!normalClose) {
       const selected=result.entries.find(entry=>addon.isWindowVisible(entry.id));
       assert(selected,'no visible software for input checks');const probe=children[roots.findIndex(root=>root.id===selected.id)];
-      const input=action=>new Promise((resolve,reject)=>{
+      const input=(action,data={})=>new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>{probe.removeListener('message',receive);reject(Error(`real input ${action} timed out`));},10000);
-        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action});
+        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action,...data});
       });
       const before=addon.inspectChildWindow(Number(nativeHost.id));
-      assert.equal((await input('drag-toolbar')).event,'drag-complete');
+      const region=result.dragRegion;assert(region&&region.width>0);
+      assert.equal((await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)})).event,'drag-complete');
       const dragged=addon.inspectChildWindow(Number(nativeHost.id));
       console.log('Embedded caption drag geometry',JSON.stringify({before,dragged}));
       assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
