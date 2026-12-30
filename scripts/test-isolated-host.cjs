@@ -70,7 +70,7 @@ app.whenReady().then(async()=>{
       const before=addon.inspectChildWindow(empty.id),probe=children[1];
       await new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>reject(Error('empty UI native drag timed out')),10000);
-        probe.once('message',value=>{clearTimeout(timer);assert.equal(value.event,'drag-complete');resolve();});
+        probe.once('message',value=>{clearTimeout(timer);console.log('Empty caption input',JSON.stringify(value));assert.equal(value.event,'drag-complete');resolve();});
         probe.send({action:'drag-toolbar',target:empty.id,x:Math.round(empty.drag.x),y:Math.round(empty.drag.y)});
       });
       const dragged=addon.inspectChildWindow(empty.id);

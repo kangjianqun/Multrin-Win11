@@ -112,16 +112,28 @@ fn main() { unsafe {
             ClientToScreen(target,&mut point);
             if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
             SetThreadDpiAwarenessContext(previous);
+            let target_id=target as usize;
             std::thread::spawn(move||{
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 unsafe fn button(flags:u32){
                     let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;event.Anonymous.mi.dwFlags=flags;
                     assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
                 }
-                SetPhysicalCursorPos(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));button(MOUSEEVENTF_LEFTDOWN);
+                unsafe fn move_pointer(x:i32,y:i32){
+                    let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;
+                    event.Anonymous.mi.dx=(((x-GetSystemMetrics(SM_XVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CXVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+                    event.Anonymous.mi.dy=(((y-GetSystemMetrics(SM_YVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CYVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+                    event.Anonymous.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                }
+                move_pointer(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));
+                let hit=GetAncestor(WindowFromPoint(point),GA_ROOT) as usize;
+                button(MOUSEEVENTF_LEFTDOWN);
                 std::thread::sleep(std::time::Duration::from_millis(160));
-                if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*if resizing{512}else{12},point.y+step*if resizing{512}else{6});std::thread::sleep(std::time::Duration::from_millis(30));}}
+                if drag{for step in 1..=8{move_pointer(point.x+step*if resizing{512}else{12},point.y+step*if resizing{512}else{6});std::thread::sleep(std::time::Duration::from_millis(30));}}
                 button(MOUSEEVENTF_LEFTUP);
-                if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"}}));io::stdout().flush().unwrap();}
+                if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"},
+                    "target":target_id,"hitRoot":hit,"x":point.x,"y":point.y}));io::stdout().flush().unwrap();}
             });
             continue;
         }
