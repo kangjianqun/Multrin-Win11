@@ -59,15 +59,6 @@ static bool multrinSurface(HWND surface, ULONG_PTR token) {
     return IsWindow(surface) && token != 0 &&
         reinterpret_cast<ULONG_PTR>(GetPropW(surface, multrinSurfaceTag)) == token;
 }
-static bool multrinWindowProcessAlive(HWND hwnd) {
-    if (!IsWindow(hwnd)) return false;
-    DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
-    if (!pid) return false;
-    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (!process) return GetLastError() != ERROR_INVALID_PARAMETER;
-    DWORD status = WaitForSingleObject(process, 0); CloseHandle(process);
-    return status != WAIT_OBJECT_0;
-}
 
 Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
     auto env = info.Env(); auto result = Napi::Object::New(env);
@@ -218,15 +209,7 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
     if (currentToken != token || (parent && parent != surface && parent != owner && parent != GetDesktopWindow())) return failed("identity");
     ShowWindow(hwnd, SW_HIDE);
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow()) {
-        if (!multrinParent(hwnd, NULL)) {
-            // A terminated host can leave a valid foreign HWND attached to a
-            // destroyed parent/input queue. Convert to its original top-level
-            // type before retrying the documented desktop reparent operation.
-            // This fallback is restricted to our tagged orphan, never a live
-            // foreign parent or an unrelated HWND.
-            if (multrinWindowProcessAlive(surface) || multrinWindowProcessAlive(multrinHwnd(entry.Get("host"))) ||
-                !multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE) || !multrinParent(hwnd, NULL)) return failed("SetParent");
-        }
+        if (!multrinParent(hwnd, NULL)) return failed("SetParent");
     }
     if (!multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE)) return failed("style");
     if (!multrinLong(hwnd, GWL_EXSTYLE, exStyle)) return failed("extended style");

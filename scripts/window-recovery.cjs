@@ -150,13 +150,9 @@ async function run(args) {
   if (entryIndex !== undefined) {
     const entry = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows[Number(entryIndex)];
     const native = require(modulePath).addon;
-    let result;
-    for (let attempt = 0; ; attempt++) {
-      try { result = await recoverOne(entry, native); break; }
-      catch (error) {
-        if (!entry.embedding || !/Child release SetParent/.test(error.message) || attempt >= 9) throw error;
-        await new Promise(resolve => setTimeout(resolve, 150));
-      }
+    const result = await recoverOne(entry, native);
+    if (entry.embedding && result === 'gone' && entry.stamp && native.getProcessStamp(entry.processId) === entry.stamp) {
+      throw Error('Embedded window was destroyed while its process survived; automatic window recovery is impossible');
     }
     log(`entry ${entry.id}: ${result || 'restored'}; ` + JSON.stringify(entry.embedding ? {
       expected: entry, current: native.isWindow(entry.id) ? native.initWindow(entry.id) : null,

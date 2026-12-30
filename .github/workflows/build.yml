@@ -75,9 +75,6 @@ jobs:
       - name: Check native window shell policy
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs
 
-      - name: Check real cross-process child embedding and crash recovery
-        run: .\node_modules\.bin\electron.cmd scripts/test-child-embedding.cjs
-
       - name: Check independent read-only Win32 prototype
         working-directory: native/window-service
         run: |
@@ -90,6 +87,12 @@ jobs:
 
       - name: Check real application before packaging
         run: node scripts/test-installed-app.cjs --source
+
+      # This remains a blocking check: the experimental SetParent path must
+      # not be labelled release-ready while actual host destruction loses a
+      # foreign root. Do not turn this into continue-on-error to hide failure.
+      - name: Check real cross-process child embedding and crash recovery
+        run: .\node_modules\.bin\electron.cmd scripts/test-child-embedding.cjs
 
       - name: Build Windows x64 installer
         if: inputs.installer
