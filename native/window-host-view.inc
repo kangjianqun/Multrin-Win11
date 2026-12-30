@@ -108,7 +108,7 @@ Napi::Boolean multrinAttachHostView(const Napi::CallbackInfo& info) {
     }
     LONG_PTR style = previousStyle;
     style = (style | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) &
-        ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_MINIMIZE | WS_MAXIMIZE);
     LONG_PTR exStyle = GetWindowLongPtrW(view, GWL_EXSTYLE) & ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
     if (!multrinLong(view, GWL_STYLE, style) || !multrinLong(view, GWL_EXSTYLE, exStyle) || !multrinParent(view, host)) {
         rollback();

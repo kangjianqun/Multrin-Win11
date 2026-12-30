@@ -363,6 +363,7 @@ export class AppWindow extends DesktopWindow {
     if (this.isDestroyed() || this.isClosing) return Promise.reject(new Error('主窗口正在关闭'));
     const addon: any = require('node-window-manager').addon;
     if (typeof addon.attachHostView !== 'function') return Promise.reject(new Error('独立承载界面支持缺失，请重建原生模块'));
+    const wasMaximized = this.isMaximized();
     const token = randomInt(1, 0x7fffffff);
     const host = NativeHost.start({
       executable: app.isPackaged ? resolve(process.resourcesPath, 'multrin-window-host.exe') :
@@ -386,7 +387,7 @@ export class AppWindow extends DesktopWindow {
       this.menu.nativeWindow.setParentWindow(null);
       const menuHandle = this.menu.getNativeWindowHandle();
       addon.setWindowOwner(Number(menuHandle.readBigUInt64LE(0)), host.id);
-      await host.control('show');
+      await host.control(this.isBossHidden ? 'hide' : wasMaximized ? 'maximize' : 'show');
       return host;
     }).catch(error => { host.end(); throw error; });
     this.nativeHostStarting = task;
