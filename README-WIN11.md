@@ -18,7 +18,7 @@
 
 ## 本轮代码与构建
 
-**新增源码，尚未发布**：[真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)，使用独立 Rust 进程承载顶层窗口与标签容器。[Windows 检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52668952847) 已通过正常操作、正常关闭，以及实际结束 Electron 界面后的原窗口与新弹窗恢复。实验开关默认关闭，切回兼容模式需关闭开关并重启；原生承载进程自身被强制结束仍可能丢失窗口。本轮没有生成安装包，当前发布版不包含此入口。
+**1.3.1-win11.15 测试安装版构建中**：[真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)，使用独立 Rust 进程承载顶层窗口与标签容器。[Windows 检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52670614711) 已通过正常操作、正常关闭，以及实际结束 Electron 界面后的原窗口与新弹窗恢复。实验开关默认关闭，切回兼容模式需关闭开关并重启；原生承载进程自身被强制结束仍可能丢失窗口。本次已获准生成测试安装版，构建和打包后检查完成后更新下载地址。
 
 **1.3.1-win11.14 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
 

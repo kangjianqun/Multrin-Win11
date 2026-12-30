@@ -6,6 +6,10 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const children = [];
 const environment = { ...process.env }; delete environment.ELECTRON_RUN_AS_NODE;
+const packaged = process.argv.includes('--packaged');
+const project = path.resolve(__dirname, '..');
+const executable = packaged ? path.join(project, 'dist/win-unpacked/Multrin.exe') : process.execPath;
+const entryArguments = packaged ? [] : [project];
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-isolated-host-'));
 const resultFile = path.join(directory,'result.json');
 let nativeHost;
@@ -17,6 +21,12 @@ const ended = child => child.exitCode !== null || child.signalCode !== null;
 app.whenReady().then(async()=>{
   let code=0;
   try {
+    assert(fs.existsSync(executable), 'application executable is missing');
+    if (packaged) {
+      for (const file of ['multrin-window-host.exe', 'window-recovery.cjs', 'tray.ico']) {
+        assert(fs.existsSync(path.join(project, 'dist/win-unpacked/resources', file)), `packaged resource is missing: ${file}`);
+      }
+    }
     const roots=[];
     for(let index=0;index<2;index++) {
       const child=spawn(process.execPath,[path.join(__dirname,'test-child-embedding.cjs'),'--foreign',`--probe-profile=${path.join(directory,`profile-${index}`)}`],
@@ -30,18 +40,20 @@ app.whenReady().then(async()=>{
     }
     for(const normalClose of [false,true]) {
     fs.rmSync(resultFile,{force:true});
-    const ui=spawn(process.execPath,[path.resolve(__dirname,'..'),'--verify-isolated-host',`--verify-result=${resultFile}`,
+    const ui=spawn(executable,[...entryArguments,'--verify-isolated-host',`--verify-result=${resultFile}`,
       `--verify-foreign-windows=${JSON.stringify(roots)}`,`--verify-host-exit=${normalClose?'close':'crash'}`],{env:environment,stdio:'inherit',windowsHide:true});
     children.push(ui);
     await until(()=>fs.existsSync(resultFile)||ended(ui),'isolated application did not finish checks',60000);
     const result=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')):{};
     assert(result.ok,result.error||`UI exited before ready: ${ui.exitCode}`);
+    assert.equal(result.packaged, packaged, 'verification launched the wrong application mode');
+    assert.equal(result.version, require('../package.json').version, 'verification launched the wrong application version');
     nativeHost=result.host;
     assert.notEqual(nativeHost.process_id,ui.pid);
     for(const entry of normalClose?[]:result.entries) {
       assert(addon.isWindow(entry.id));assert.equal(addon.getChildWindowToken(entry.id),entry.embedding.token);
     }
-    console.log('Production isolated host passed sibling branches, resize, maximize, switching, boss visibility and close guards');
+    console.log(`${packaged ? 'Packaged' : 'Source'} isolated host passed sibling branches, resize, maximize, switching, boss visibility and close guards`);
     let dialog;
     if(!normalClose) {
       dialog=await new Promise((resolve,reject)=>{

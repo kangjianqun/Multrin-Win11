@@ -73,7 +73,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert(windows.every(window=>window.isVisible()));
     await assert.rejects(host.isolatedHost.request({type:'close'}),/view-still-attached/);
   }
-  writeFileSync(resultFile, JSON.stringify({ ok:true, ui:process.pid, view:viewHandle,
+  writeFileSync(resultFile, JSON.stringify({ ok:true, packaged:app.isPackaged, version:app.getVersion(), ui:process.pid, view:viewHandle,
     host:host.isolatedHost.identity, entries,normalClose }));
   if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');

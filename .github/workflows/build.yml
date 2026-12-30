@@ -1,8 +1,9 @@
-name: Validate isolated host (no installer)
+name: Build Windows installer
 
 on:
   push:
-    branches: ['codex/isolated-host-check-1798598915644']
+    branches: ['build/win11.15']
+    paths: ['.github/build-request.json']
   workflow_dispatch:
     inputs:
       installer:
@@ -101,19 +102,23 @@ jobs:
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs
 
       - name: Build Windows x64 installer
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: npm run package-win-local
 
       - name: Check packaged recovery watchdog
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
 
       - name: Check packaged application entry and actual visibility
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: node scripts/test-installed-app.cjs
 
+      - name: Check packaged isolated host resources and actual recovery
+        if: github.event_name == 'push' || inputs.installer
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged
+
       - name: Upload Windows downloads
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         uses: actions/upload-artifact@v7
         with:
           name: Multrin-Win11-x64
@@ -123,7 +128,7 @@ jobs:
           retention-days: 14
 
       - name: Write download instructions
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         shell: pwsh
         run: |
           @'
