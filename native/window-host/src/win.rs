@@ -17,6 +17,8 @@ const SURFACE_SCROLL:u32=WM_APP+93;
 const INPUT_CHANGED:u32=WM_APP+94;
 const FOCUS_SELECTED:u32=WM_APP+95;
 const HOST_TAG: &str = "Multrin.Host.Session.v1";
+const ACTIVE_SURFACE:&str="Multrin.Host.ActiveSurface.v1";
+const ACTIVE_TOKEN:&str="Multrin.Host.ActiveToken.v1";
 const SURFACE_TAG: &str = "Multrin.Surface.Session.v1";
 const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
 const WRITER_TAG: &str = "Multrin.Surface.Writer.v1";
@@ -231,9 +233,49 @@ struct Host {
     view: Option<Identity>, surfaces: HashMap<usize, Surface>, disconnected: bool,
     recovery_job: Option<Child>, recovery_ok: bool, retry: Instant, last_state: Value,
     active:Option<usize>,
+    cursor_owner:Cell<Option<(usize,u32)>>,
+    cursor_pending:Cell<Option<(Instant,Instant)>>,
 }
 impl Drop for Host { fn drop(&mut self) { unsafe { CloseHandle(self.parent); } } }
 impl Host {
+    fn invalidate_cursor(&self) { self.cursor_owner.set(None);self.cursor_pending.set(None); }
+    unsafe fn publish_selection(&self) {
+        // Worker requests must be rejected as soon as another tab is chosen.
+        RemovePropW(self.window,wide(ACTIVE_SURFACE).as_ptr());
+        RemovePropW(self.window,wide(ACTIVE_TOKEN).as_ptr());
+        self.invalidate_cursor();
+        if !self.disconnected {
+            if let Some(surface)=self.active.and_then(|id|self.surfaces.get(&id)) {
+                if SetPropW(self.window,wide(ACTIVE_TOKEN).as_ptr(),surface.token as usize as HANDLE)!=0 {
+                    SetPropW(self.window,wide(ACTIVE_SURFACE).as_ptr(),surface.window as HANDLE);
+                }
+            }
+        }
+    }
+    unsafe fn sync_cursor(&self) {
+        let surface=self.active.and_then(|id|self.surfaces.get(&id));
+        let context=surface.filter(|surface|!self.disconnected&&GetForegroundWindow()==self.window&&
+            IsIconic(self.window)==0&&attached_software(surface)&&IsWindowVisible(surface.software)!=0&&
+            (GetFocus()==surface.software||IsChild(surface.software,GetFocus())!=0));
+        let owner=context.map(|surface|(surface.window as usize,surface.token));
+        let now=Instant::now();
+        if owner!=self.cursor_owner.get() {
+            self.cursor_owner.set(owner);
+            // Activation is posted to a different process. Let it settle
+            // before asking the current software to refresh its own cursor.
+            self.cursor_pending.set(owner.map(|_|(now+Duration::from_millis(80),now+Duration::from_secs(1))));
+        }
+        if let (Some(surface),Some((ready,expiry)))=(context,self.cursor_pending.get()) {
+            if now>expiry {self.cursor_pending.set(None);return;}
+            if now<ready{return;}
+            let mut point=zeroed();if GetCursorPos(&mut point)==0{return;}
+            let hovered=WindowFromPoint(point);
+            if hovered!=surface.software&&IsChild(surface.software,hovered)==0{return;}
+            self.cursor_pending.set(None);
+            output(json!({"version":VERSION,"session":self.session,"event":"cursor-refresh-requested",
+                "surface":(surface.window as usize).to_string(),"token":surface.token}));
+        }
+    }
     unsafe fn sync_application_activation(&self) {
         let foreground=GetForegroundWindow();let mut active_pid=0;
         if !foreground.is_null(){GetWindowThreadProcessId(foreground,&mut active_pid);}
@@ -259,6 +301,7 @@ impl Host {
             }
             if previous!=Some(next)&&PostMessageW(surface.software,WM_ACTIVATEAPP,active as usize,other_thread as isize)!=0 {
                 surface.application_active.set(Some(next));
+                if active&&self.active==Some(surface.window as usize){self.invalidate_cursor();}
                 output(json!({"version":VERSION,"session":self.session,"event":"diagnostic",
                     "message":format!("embedded activation hwnd={} pid={} active={} foreground={}",
                         surface.software as usize,surface.software_pid,active,foreground as usize)}));
@@ -301,7 +344,8 @@ impl Host {
         ShowWindow(window, SW_HIDE); // Consume STARTUPINFO's initial show state.
         let host = Self { window, parent: process, parent_id: parent.process_id, recovery, session,
             view: None, surfaces: HashMap::new(), disconnected: false, recovery_job: None,
-            recovery_ok: false, retry: Instant::now(), last_state: Value::Null,active:None };
+            recovery_ok: false, retry: Instant::now(), last_state: Value::Null,active:None,
+            cursor_owner:Cell::new(None),cursor_pending:Cell::new(None) };
         host.icon(&icon);
         Ok(host)
     }
@@ -370,6 +414,7 @@ impl Host {
     unsafe fn sealed(&self) -> bool { self.disconnected }
     unsafe fn seal(&mut self) {
         if self.disconnected { return; } self.disconnected = true;
+        self.publish_selection();
         for surface in self.surfaces.values() { SetPropW(surface.window, wide(SEALED_TAG).as_ptr(), 1usize as HANDLE); }
         SetWindowTextW(self.window, wide("Multrin - 正在恢复软件窗口").as_ptr());
         ShowWindow(self.window, SW_SHOWNOACTIVATE);
@@ -381,6 +426,7 @@ impl Host {
     unsafe fn tick(&mut self) {
         if WaitForSingleObject(self.parent, 0) == 0 || self.view.as_ref().is_some_and(|view| !valid(view)) { self.seal(); }
         self.sync_application_activation();
+        self.sync_cursor();
         self.emit_state();
         if let Some(view)=&self.view {
             if let Ok(view)=hwnd(&view.id) {if GetParent(view)==self.window {
@@ -457,17 +503,19 @@ impl Host {
                 let surface = self.surfaces.get(&id).ok_or("unknown-surface")?;
                 if surface.token != token || !GetWindow(surface.window, GW_CHILD).is_null() || writer_alive(surface.window) { return Err("surface-still-in-use"); }
                 if DestroyWindow(surface.window) == 0 { return Err("destroy-surface-failed"); } self.surfaces.remove(&id);
-                if self.active==Some(id){self.active=None;self.layout();}
+                if self.active==Some(id){self.active=None;self.publish_selection();self.layout();}
                 Ok(json!(true))
             }
             Command::SelectSurface {surface,token}=>{
                 if self.sealed(){return Err("recovering");}
+                let previous=self.active;
                 self.active=match surface {
                     None if token==0=>None,
                     Some(id)=>{let id=hwnd(&id)? as usize;let s=self.surfaces.get(&id).ok_or("unknown-surface")?;
                         if token==0||s.token!=token{return Err("invalid-surface-token");}Some(id)},
                     _=>return Err("invalid-surface-token"),
                 };
+                if self.active!=previous{self.publish_selection();}
                 self.layout();self.sync_application_activation();Ok(state(self.window))
             }
             Command::DragRegion{region}=>{
@@ -511,7 +559,7 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
     match message {
         WM_SETCURSOR if child_cursor_message(window,wparam,lparam)=>return 0,
         WM_SETFOCUS=>{PostMessageW(window,FOCUS_SELECTED,0,0);return 0;}
-        FOCUS_SELECTED=>{HOST.with(|state|{if let Ok(state)=state.try_borrow(){if let Some(host)=state.as_ref(){host.request_selected_focus();}}});return 0;}
+        FOCUS_SELECTED=>{HOST.with(|state|{if let Ok(state)=state.try_borrow(){if let Some(host)=state.as_ref(){host.invalidate_cursor();host.request_selected_focus();}}});return 0;}
         WM_ACTIVATE|WM_ACTIVATEAPP=>{PostMessageW(window,INPUT_CHANGED,0,0);}
         WM_NCCALCSIZE => {
             let rect=if wparam!=0{&mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0]}else{&mut *(lparam as *mut RECT)};

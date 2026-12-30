@@ -69,6 +69,7 @@ export class AppWindow extends DesktopWindow {
   private maximizeOnFirstShow = false;
   private dragRegion: {right:number;top:number;width:number;height:number};
   private nativeFocusPending=false;
+  private nativeCursorPending=false;
   public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
     this.dragRegion=region;
     this.isolatedHost?.setDragRegion(region).catch(error=>windowRecovery.log(`native drag region: ${error.message}`));
@@ -397,6 +398,18 @@ export class AppWindow extends DesktopWindow {
       window.focusIfForeground(current).then(focused=>windowRecovery.log(`native keyboard focus hwnd=${window.id} accepted=${focused===true}`))
         .catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
         .finally(()=>{this.nativeFocusPending=false;});
+    });
+    host.on('cursor-refresh-requested',(surface:{id:number;token:number})=>{
+      if(this.nativeCursorPending)return;
+      const selected=this.selectedContainer,window=selected?.windows[0];
+      const current=()=>this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing&&!this.isBossHidden&&
+        !this.isSwitchingContainer&&!visibilityController?.busy&&this.selectedContainer===selected&&
+        !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
+      if(!window||!current())return;
+      this.nativeCursorPending=true;
+      window.refreshCursor(current).then(accepted=>windowRecovery.log(`native cursor refresh hwnd=${window.id} accepted=${accepted===true}`))
+        .catch(error=>windowRecovery.log(`native cursor refresh: ${error.message}`))
+        .finally(()=>{this.nativeCursorPending=false;});
     });
     const view = this.getHandle();
     let viewAttached = false;

@@ -394,6 +394,52 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     return result;
 }
 
+Napi::Boolean multrinRefreshChildCursor(const Napi::CallbackInfo& info) {
+    auto entry=info[0].As<Napi::Object>(),embedding=entry.Get("embedding").As<Napi::Object>();
+    HWND hwnd=multrinHwnd(entry.Get("id")),host=multrinHwnd(entry.Get("host"));
+    HWND surface=multrinHwnd(embedding.Get("surface"));
+    auto token=embedding.Get("token").As<Napi::Number>().Uint32Value();
+    MultrinDpiScope physical(hwnd,true);
+    POINT original{};if(!GetCursorPos(&original))return Napi::Boolean::New(info.Env(),false);
+    HWND target=WindowFromPoint(original);DWORD targetPid=0;
+    DWORD targetThread=GetWindowThreadProcessId(target,&targetPid);
+    auto current=[&]() {
+        POINT point{};DWORD pid=0;GUITHREADINFO gui{};gui.cbSize=sizeof(gui);
+        if(!multrinSurface(surface,token)||GetParent(hwnd)!=surface||GetAncestor(surface,GA_ROOT)!=host||
+            GetForegroundWindow()!=host||IsIconic(host)||!IsWindowVisible(hwnd)||!IsWindowEnabled(hwnd)||
+            reinterpret_cast<ULONG_PTR>(GetPropW(hwnd,multrinChildTag))!=token||
+            GetPropW(host,L"Multrin.Host.ActiveSurface.v1")!=reinterpret_cast<HANDLE>(surface)||
+            reinterpret_cast<ULONG_PTR>(GetPropW(host,L"Multrin.Host.ActiveToken.v1"))!=token||
+            (target!=hwnd&&!IsChild(hwnd,target))||
+            !targetThread||GetWindowThreadProcessId(target,&pid)!=targetThread||pid!=targetPid||
+            !GetCursorPos(&point)||point.x!=original.x||point.y!=original.y||WindowFromPoint(point)!=target||
+            !GetGUIThreadInfo(targetThread,&gui)||gui.hwndCapture||
+            (gui.flags&(GUI_INMENUMODE|GUI_INMOVESIZE|GUI_POPUPMENUMODE|GUI_SYSTEMMENUMODE))||
+            (gui.hwndFocus!=hwnd&&!IsChild(hwnd,gui.hwndFocus)))return false;
+        for(int button:{VK_LBUTTON,VK_RBUTTON,VK_MBUTTON,VK_XBUTTON1,VK_XBUTTON2})
+            if(GetAsyncKeyState(button)&0x8000)return false;
+        return true;
+    };
+    if(!current())return Napi::Boolean::New(info.Env(),false);
+    POINT point{};RECT client{};
+    { MultrinDpiScope logical(target);
+      if(!GetCursorPos(&point)||!ScreenToClient(target,&point)||!GetClientRect(target,&client))
+          return Napi::Boolean::New(info.Env(),false); }
+    if(!PtInRect(&client,point)||point.x>32767||point.y>32767)return Napi::Boolean::New(info.Env(),false);
+    WPARAM keys=0;if(GetAsyncKeyState(VK_CONTROL)&0x8000)keys|=MK_CONTROL;
+    if(GetAsyncKeyState(VK_SHIFT)&0x8000)keys|=MK_SHIFT;
+    DWORD_PTR result=0;
+    // Run in the software GUI thread, bounded by a timeout. Posting a stale
+    // cursor change could overwrite the next tab's cursor after a switch.
+    // Do not move the physical pointer or force an OS arrow / ShowCursor count:
+    // the software may intentionally use SetCursor(NULL) and draw its own.
+    if(!current()||!SendMessageTimeoutW(target,WM_MOUSEMOVE,keys,MAKELPARAM(point.x,point.y),
+        SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return Napi::Boolean::New(info.Env(),false);
+    if(!current()||!SendMessageTimeoutW(target,WM_SETCURSOR,reinterpret_cast<WPARAM>(target),MAKELPARAM(HTCLIENT,WM_MOUSEMOVE),
+        SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return Napi::Boolean::New(info.Env(),false);
+    return Napi::Boolean::New(info.Env(),current());
+}
+
 Napi::Boolean multrinFocusChild(const Napi::CallbackInfo& info) {
     auto entry = info[0].As<Napi::Object>(), embedding = entry.Get("embedding").As<Napi::Object>();
     HWND hwnd = multrinHwnd(entry.Get("id")), host = multrinHwnd(entry.Get("host"));

@@ -7,7 +7,7 @@ fn main() { unsafe {
     use std::{io::{self, BufRead, Write}, mem::zeroed, ptr::{null, null_mut}};
     use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT, POINT}, Graphics::Gdi::{ClientToScreen,ScreenToClient,BeginPaint,EndPaint,FillRect,GetSysColorBrush,InvalidateRect,PAINTSTRUCT,COLOR_WINDOW,COLOR_HIGHLIGHT},
         System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId}},
-        UI::{HiDpi::*, WindowsAndMessaging::*, Input::KeyboardAndMouse::*}};
+        UI::{Controls::WM_MOUSELEAVE,HiDpi::*, WindowsAndMessaging::*, Input::KeyboardAndMouse::*}};
     fn wide(value:&str)->Vec<u16>{value.encode_utf16().chain(Some(0)).collect()}
     static SIZING:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
     static INSETS:std::sync::Mutex<Vec<(usize,i32,i32)>>=std::sync::Mutex::new(Vec::new());
@@ -19,11 +19,17 @@ fn main() { unsafe {
     static KEYS:AtomicUsize=AtomicUsize::new(0);
     static LAST_KEY:AtomicUsize=AtomicUsize::new(0);
     static FRAMES:AtomicUsize=AtomicUsize::new(0);
+    static HOVER:AtomicBool=AtomicBool::new(false);
+    static CURSOR_PAINTS:AtomicUsize=AtomicUsize::new(0);
+    static CURSOR_POINT:std::sync::Mutex<(i32,i32)>=std::sync::Mutex::new((0,0));
     unsafe fn report_input(window:HWND) {
         let mut cursor:CURSORINFO=zeroed();cursor.cbSize=std::mem::size_of::<CURSORINFO>() as u32;GetCursorInfo(&mut cursor);
+        let mut pointer:POINT=zeroed();GetPhysicalCursorPos(&mut pointer);
         println!("{}",serde_json::json!({"event":"input-state","active":ACTIVE.load(Ordering::Relaxed),
             "focused":GetFocus()==window||IsChild(window,GetFocus())!=0,"foreground":GetForegroundWindow() as usize,
             "keyCount":KEYS.load(Ordering::Relaxed),"lastKey":LAST_KEY.load(Ordering::Relaxed),"frames":FRAMES.load(Ordering::Relaxed),
+            "hover":HOVER.load(Ordering::Relaxed),"softwareCursorPaints":CURSOR_PAINTS.load(Ordering::Relaxed),
+            "pointerX":pointer.x,"pointerY":pointer.y,
             "cursor":cursor.hCursor as usize,"cursorShown":cursor.flags&CURSOR_SHOWING!=0,
             "cross":LoadCursorW(null_mut(),IDC_CROSS) as usize}));io::stdout().flush().unwrap();
     }
@@ -37,6 +43,15 @@ fn main() { unsafe {
     unsafe extern "system" fn procedure(window:HWND,message:u32,w:WPARAM,l:LPARAM)->LRESULT{
         if message==WM_ACTIVATEAPP{ACTIVE.store(w!=0,Ordering::Relaxed);}
         if INPUT_MODE.load(Ordering::Relaxed)&&window as usize==ROOT.load(Ordering::Relaxed) {
+            if message==WM_SETFOCUS||message==WM_KILLFOCUS||message==WM_ACTIVATEAPP||message==WM_SHOWWINDOW||message==WM_MOUSELEAVE {
+                // Legacy games can drop their hover state while another tab
+                // owns focus. A stationary pointer will need a fresh message.
+                HOVER.store(false,Ordering::Relaxed);
+            }
+            if message==WM_MOUSEMOVE {
+                *CURSOR_POINT.lock().unwrap()=(l as i16 as i32,(l>>16) as i16 as i32);
+                HOVER.store(true,Ordering::Relaxed);
+            }
             if message==WM_KEYDOWN {
                 LAST_KEY.store(w,Ordering::Relaxed);KEYS.fetch_add(1,Ordering::Relaxed);return 0;
             }
@@ -55,7 +70,13 @@ fn main() { unsafe {
             if message==WM_PAINT {
                 let mut paint:PAINTSTRUCT=zeroed();let dc=BeginPaint(window,&mut paint);let mut client:RECT=zeroed();GetClientRect(window,&mut client);
                 FillRect(dc,&client,GetSysColorBrush(COLOR_WINDOW));let x=(FRAMES.load(Ordering::Relaxed)%200) as i32;
-                let block=RECT{left:x,top:80,right:x+24,bottom:104};FillRect(dc,&block,GetSysColorBrush(COLOR_HIGHLIGHT));EndPaint(window,&paint);return 0;
+                let block=RECT{left:x,top:80,right:x+24,bottom:104};FillRect(dc,&block,GetSysColorBrush(COLOR_HIGHLIGHT));
+                if SOFT_CURSOR.load(Ordering::Relaxed)&&ACTIVE.load(Ordering::Relaxed)&&HOVER.load(Ordering::Relaxed) {
+                    let (x,y)=*CURSOR_POINT.lock().unwrap();
+                    DrawIconEx(dc,x,y,LoadCursorW(null_mut(),IDC_CROSS),24,24,0,null_mut(),DI_NORMAL);
+                    CURSOR_PAINTS.fetch_add(1,Ordering::Relaxed);
+                }
+                EndPaint(window,&paint);return 0;
             }
         }
         let sizing=SIZING.load(std::sync::atomic::Ordering::Relaxed);
@@ -144,6 +165,7 @@ fn main() { unsafe {
                 else if line.contains("cursor-soft"){PostThreadMessageW(thread,WM_APP+10,1,0);}
                 else if line.contains("cursor-cross"){PostThreadMessageW(thread,WM_APP+10,0,0);}
                 else if line.contains("click-toolbar"){PostThreadMessageW(thread,WM_APP+11,0,0);}
+                else if line.contains("switch-tab"){PostThreadMessageW(thread,WM_APP+12,0,0);}
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -155,11 +177,12 @@ fn main() { unsafe {
         }
         if message.message==WM_APP+5{report_input(root);continue;}
         if message.message==WM_APP+6{INPUT_MODE.store(true,Ordering::Relaxed);SOFT_CURSOR.store(true,Ordering::Relaxed);SetTimer(root,1,16,None);report_input(root);continue;}
-        if (WM_APP+7..=WM_APP+10).contains(&message.message) {
+        if (WM_APP+7..=WM_APP+10).contains(&message.message)||message.message==WM_APP+12 {
             let kind=message.message;
             if kind==WM_APP+8{let host=GetAncestor(root,GA_ROOT);SetForegroundWindow(host);SetFocus(host);}
             if kind==WM_APP+9{SetWindowPos(sentinel,null_mut(),20,600,180,120,SWP_NOZORDER|SWP_NOACTIVATE);SetForegroundWindow(sentinel);SetFocus(sentinel);}
-            let mut cursor_point:POINT=POINT{x:24,y:36};
+            let mut client:RECT=zeroed();GetClientRect(root,&mut client);
+            let mut cursor_point:POINT=POINT{x:client.right/2,y:client.bottom/2};
             if kind==WM_APP+10 {
                 SOFT_CURSOR.store(message.wParam!=0,Ordering::Relaxed);ClientToScreen(root,&mut cursor_point);LogicalToPhysicalPointForPerMonitorDPI(root,&mut cursor_point);
             }
@@ -170,6 +193,14 @@ fn main() { unsafe {
                     assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
                     std::thread::sleep(std::time::Duration::from_millis(80));event.Anonymous.ki.dwFlags=KEYEVENTF_KEYUP;
                     assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                }
+                if kind==WM_APP+12 {
+                    let mut event:INPUT=zeroed();event.r#type=INPUT_KEYBOARD;event.Anonymous.ki.wVk=VK_CONTROL;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                    event.Anonymous.ki.wVk=VK_TAB;assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                    std::thread::sleep(std::time::Duration::from_millis(80));event.Anonymous.ki.dwFlags=KEYEVENTF_KEYUP;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                    event.Anonymous.ki.wVk=VK_CONTROL;assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
                 }
                 if kind==WM_APP+10{physical_pointer(cursor_point.x+2,cursor_point.y+2);std::thread::sleep(std::time::Duration::from_millis(80));physical_pointer(cursor_point.x,cursor_point.y);}
                 std::thread::sleep(std::time::Duration::from_millis(250));PostThreadMessageW(thread,WM_APP+5,0,0);

@@ -141,10 +141,10 @@ export class NativeHost extends EventEmitter {
           if(typeof frame.message!=='string'||frame.message.length>4096)throw new Error('原生诊断消息无效');
           this.emit('diagnostic',frame.message);continue;
         }
-        if(frame.event==='focus-requested') {
+        if(frame.event==='focus-requested'||frame.event==='cursor-refresh-requested') {
           const id=nativeHandle(frame.surface);
           if(!Number.isInteger(frame.token)||frame.token<=0||frame.token>0x7fffffff)throw new Error('原生焦点请求无效');
-          this.emit('focus-requested',{id,token:frame.token});continue;
+          this.emit(frame.event,{id,token:frame.token});continue;
         }
         if (['close-requested', 'recovering'].includes(frame.event)) { this.emit(frame.event); continue; }
         const pending = this.pending.get(frame.seq); if (!pending) continue;

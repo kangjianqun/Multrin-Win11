@@ -150,11 +150,37 @@ app.whenReady().then(async()=>{
       assert(game.keyCount>beforeKeys&&game.lastKey===0x27,'real Right-arrow input did not reach the selected game');
       const soft=await input('cursor-soft');console.log('Software cursor policy',JSON.stringify(soft));
       assert(soft.cursor===0||!soft.cursorShown,'the host arrow overrode the software cursor');
+      assert(soft.hover&&soft.softwareCursorPaints>0,'the software cursor was hidden without actually drawing its replacement');
+      const painted=soft.softwareCursorPaints;
+      await input('focus-host');
+      await until(async()=>{game=await input('input-state');return game.focused&&game.hover&&game.softwareCursorPaints>painted;},
+        'stationary software cursor did not return after native root focus');
+      assert.equal(game.pointerX,soft.pointerX);assert.equal(game.pointerY,soft.pointerY);
+      assert(game.cursor===0||!game.cursorShown,'cursor recovery added an unwanted system arrow');
+      const other=children[roots.findIndex(root=>root.id!==selected.id)];
+      await inputTo(other,'input-mode');
+      let current=selected,receiver=probe;
+      for(let switchIndex=0;switchIndex<4;switchIndex++) {
+        const next=result.entries.find(entry=>entry.id!==current.id);
+        const nextProbe=children[roots.findIndex(root=>root.id===next.id)];
+        const prior=await inputTo(nextProbe,'input-state');
+        await inputTo(receiver,'switch-tab');
+        await until(async()=>{
+          const state=await inputTo(nextProbe,'input-state');game=state;
+          return addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id)&&state.focused&&state.active&&
+            state.hover&&state.softwareCursorPaints>prior.softwareCursorPaints;
+        },`stationary software cursor did not return after Ctrl+Tab (${switchIndex}): ${JSON.stringify(game)}`);
+        assert.equal(game.pointerX,soft.pointerX);assert.equal(game.pointerY,soft.pointerY);
+        assert(game.cursor===0||!game.cursorShown,'tab switching forced a duplicate system cursor');
+        assert.equal(addon.refreshChildCursor(current),false,'stale tab cursor request was not rejected');
+        current=next;receiver=nextProbe;
+      }
+      assert.equal(current.id,selected.id);
+      console.log('CURSOR RETURN: stationary software cursor repainted through four real Ctrl+Tab switches without moving the pointer or adding an OS arrow; stale requests rejected');
       const cross=await input('cursor-cross');
       assert(cross.cursorShown&&cross.cursor===cross.cross,'normal application cursor was hidden or replaced by the host arrow');
       const beforeFrames=cross.frames;await pause(450);game=await input('input-state');
       assert(game.active&&game.frames>=beforeFrames+2,'the embedded game-like drawing loop stayed background-throttled');
-      const other=children[roots.findIndex(root=>root.id!==selected.id)];
       const otherRoot=roots.find(root=>root.id!==selected.id);
       const away=await inputTo(other,'focus-other');
       assert.equal(away.foreground,Number(otherRoot.sentinel),'test could not activate the other application');
@@ -162,6 +188,7 @@ app.whenReady().then(async()=>{
       const pausedFrames=game.frames;await pause(350);game=await input('input-state');
       assert.equal(game.foreground,Number(otherRoot.sentinel),'queued child focus stole foreground from another application');
       assert.equal(game.frames,pausedFrames,'the background drawing fixture did not pause');
+      assert.equal(addon.refreshChildCursor(selected),false,'background cursor refresh was not rejected');
       assert.equal((await input('click-toolbar')).event,'focus-complete');
       await until(async()=>{game=await input('input-state');return game.active&&game.focused;},'caption activation did not restore child keyboard focus');
       const restoredKeys=game.keyCount;game=await input('type-key');assert(game.keyCount>restoredKeys);

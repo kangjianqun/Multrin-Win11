@@ -116,9 +116,13 @@ const settle = () => new Promise(setImmediate);
   addon.focusChildWindow=(_entry,only)=>{foregroundOnly=only;return true;};
   assert.equal(await execute({type:'focus-child',entry},addon),true);assert.equal(foregroundOnly,true);
   console.log('PASS native-root keyboard handoff requests child focus without permission to activate another foreground window');
+  addon.refreshChildCursor=value=>{assert.equal(value,entry);calls.push('refresh-cursor');return true;};
+  assert.equal(await execute({type:'refresh-cursor',entry},addon),true);
+  assert.equal(calls.at(-1),'refresh-cursor');
+  console.log('PASS cursor refresh runs in the executor using the registered child identity');
 
   token = 88; calls.length = 0;
-  for (const type of ['visibility', 'layout-child', 'focus-child', 'activate', 'collect']) {
+  for (const type of ['visibility', 'layout-child', 'focus-child', 'refresh-cursor', 'activate', 'collect']) {
     await assert.rejects(execute({ type, entry, visible: true }, addon), /身份/);
   }
   token = 77; parent = 123;
@@ -142,7 +146,7 @@ const settle = () => new Promise(setImmediate);
     const once=fs.readFileSync(path.join(dir,'lib/windows.cc'),'utf8');patch(dir);
     const source = fs.readFileSync(path.join(dir, 'lib/windows.cc'), 'utf8');
     assert.equal(source,once,'rebuilding must not accumulate title/shell patches');
-    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface', 'detachHostView']) {
+    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'refreshChildCursor', 'hostedFrameHit', 'scrollChildSurface', 'detachHostView']) {
       assert.equal(source.split(`exports.Set("${name}"`).length - 1, 1);
     }
     assert(fs.existsSync(path.join(dir, 'lib/multrin-window-child.inc')));
