@@ -86,6 +86,7 @@ struct Surface {
     software:HWND,software_pid:u32,application_active:Cell<Option<(usize,bool)>>,
     scroll_x:Cell<i32>,scroll_y:Cell<i32>,sequence:Cell<usize>,last_plan:RefCell<Option<layout::Plan>>,
     last_clip:Cell<Option<[i32;9]>>,
+    custom_clip:Cell<bool>,
     last_scroll:Cell<Option<[i32;8]>>,
 }
 unsafe fn child_cursor_message(window:HWND,source:WPARAM,detail:LPARAM)->bool {
@@ -170,12 +171,24 @@ unsafe fn layout_surface(surface:&Surface) {
     let full_width=client.right+if vertical{bar_w}else{0};let full_height=client.bottom+if horizontal{bar_h}else{0};
     let clip=[left,top,right,bottom,client.right,client.bottom,full_width,full_height,GetDpiForWindow(GetParent(surface.window)) as i32];
     if surface.last_clip.get()!=Some(clip) {
-        let region=CreateRectRgn(left,top,right,bottom);
-        if !region.is_null() {
-            for (x,y,r,b) in [(client.right,0,full_width,full_height),(0,client.bottom,full_width,full_height)] {
-                if r>x&&b>y {let bar=CreateRectRgn(x,y,r,b);if !bar.is_null(){CombineRgn(region,region,bar,RGN_OR);DeleteObject(bar);}}
+        if left==0&&top==0&&right==client.right&&bottom==client.bottom {
+            // WS_CHILD is already clipped to its parent's CLIENT rectangle.
+            // When content covers that rectangle (including overflow), an
+            // explicit full-window region adds no clipping. Keep the normal
+            // rectangular window path and preserve native scrollbars.
+            if !surface.custom_clip.get()||SetWindowRgn(surface.window,null_mut(),1)!=0 {
+                surface.custom_clip.set(false);surface.last_clip.set(Some(clip));
             }
-            if SetWindowRgn(surface.window,region,1)!=0{surface.last_clip.set(Some(clip));}else{DeleteObject(region);}
+        }else{
+            let region=CreateRectRgn(left,top,right,bottom);
+            if !region.is_null() {
+                for (x,y,r,b) in [(client.right,0,full_width,full_height),(0,client.bottom,full_width,full_height)] {
+                    if r>x&&b>y {let bar=CreateRectRgn(x,y,r,b);if !bar.is_null(){CombineRgn(region,region,bar,RGN_OR);DeleteObject(bar);}}
+                }
+                if SetWindowRgn(surface.window,region,1)!=0 {
+                    surface.custom_clip.set(true);surface.last_clip.set(Some(clip));
+                }else{DeleteObject(region);}
+            }
         }
     }
     if !publish_plan(surface,&plan){return;}
@@ -436,7 +449,7 @@ impl Host {
                 if SetPropW(surface, wide(SURFACE_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(surface); return Err("surface-tag-failed"); }
                 self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar,sizing,
                     software:root_window,software_pid:root.process_id,application_active:Cell::new(None),last_scroll:Cell::new(None),
-                    scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None),last_clip:Cell::new(None)}); self.layout();
+                    scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None),last_clip:Cell::new(None),custom_clip:Cell::new(false)}); self.layout();
                 Ok(json!({"surface":(surface as usize).to_string()}))
             }
             Command::DestroySurface { surface, token } => {

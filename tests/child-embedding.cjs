@@ -137,9 +137,11 @@ const settle = () => new Promise(setImmediate);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-child-patch-'));
   try {
     fs.mkdirSync(path.join(dir, 'lib'));
-    fs.writeFileSync(path.join(dir, 'lib/windows.cc'), 'Napi::Object Init (Napi::Env env, Napi::Object exports) { return exports; }');
-    const patch = require('../scripts/patch-window-shell'); patch(dir); patch(dir);
+    fs.writeFileSync(path.join(dir, 'lib/windows.cc'), 'Napi::String getWindowTitle (const Napi::CallbackInfo& info) {\n  return originalTitleRead(info);\n}\nNapi::Object Init (Napi::Env env, Napi::Object exports) { return exports; }');
+    const patch = require('../scripts/patch-window-shell');patch(dir);
+    const once=fs.readFileSync(path.join(dir,'lib/windows.cc'),'utf8');patch(dir);
     const source = fs.readFileSync(path.join(dir, 'lib/windows.cc'), 'utf8');
+    assert.equal(source,once,'rebuilding must not accumulate title/shell patches');
     for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface', 'detachHostView']) {
       assert.equal(source.split(`exports.Set("${name}"`).length - 1, 1);
     }

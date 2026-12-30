@@ -376,6 +376,10 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
       result.Set("logicalHeight",Napi::Number::New(env,logicalBounds.bottom-logicalBounds.top));
       result.Set("logicalClientWidth",Napi::Number::New(env,logicalClient.right));result.Set("logicalClientHeight",Napi::Number::New(env,logicalClient.bottom)); }
     result.Set("dpiMode", Napi::String::New(env, multrinDpiName(hwnd)));
+    if(GetPropW(hwnd,multrinSurfaceTag)) {
+        RECT region{};
+        result.Set("regionType",Napi::Number::New(env,GetWindowRgnBox(hwnd,&region)));
+    }
     if(GetPropW(hwnd,L"Multrin.Host.Session.v1")) {
         auto drag=Napi::Object::New(env);
         drag.Set("right",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Right.v1"))));

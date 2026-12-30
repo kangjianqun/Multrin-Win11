@@ -6,6 +6,19 @@ module.exports = function patchWindowShell(directory) {
   const file = path.join(directory, 'lib/windows.cc');
   const marker = '// Multrin window shell policy';
   let source = fs.readFileSync(file, 'utf8');
+  // The pinned dependency leaked its raw WCHAR[] on every title poll. Keep
+  // the existing cached-caption API, but own and release the UTF-16 buffer.
+  const titleFunction=/Napi::String getWindowTitle\s*\([^]*?\n\}/;
+  if(source.includes('Napi::String getWindowTitle')&&!titleFunction.test(source))throw new Error('Unsupported window title implementation');
+  source=source.replace(titleFunction,`Napi::String getWindowTitle (const Napi::CallbackInfo& info) {
+    auto env=info.Env();auto handle=getValueFromCallbackData<HWND>(info,0);
+    int length=GetWindowTextLengthW(handle);
+    if(length<0)length=0;if(length>32767)length=32767;
+    std::wstring title(static_cast<size_t>(length)+1,L'\\0');
+    const int copied=GetWindowTextW(handle,&title[0],static_cast<int>(title.size()));
+    title.resize(copied>0?static_cast<size_t>(copied):0);
+    return Napi::String::New(env,toUtf8(title));
+}`);
   if (!source.includes(marker)) {
     const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
     if (!init.test(source)) throw new Error('Unsupported node-window-manager Windows source');

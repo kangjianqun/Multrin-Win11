@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate rectangular rendering and title lifetime
 
 on:
+  push:
+    branches: [codex/render-path-check]
   workflow_dispatch:
     inputs:
       installer:

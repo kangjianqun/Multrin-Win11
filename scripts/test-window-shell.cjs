@@ -22,7 +22,7 @@ function message(child) {
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   if (process.argv.includes('--child-window')) {
-    const childWindow = new BrowserWindow({ show: true });
+    const childWindow = new BrowserWindow({ show: true, title: 'Multrin title probe 中文 😀' });
     process.on('message', value => {
       if (value === 'block') {
         process.send({ blocking: true });
@@ -30,7 +30,7 @@ app.whenReady().then(async () => {
         while (Date.now() < deadline) {} // Model another app's unresponsive GUI.
       }
     });
-    process.send({ handle: Number(childWindow.getNativeWindowHandle().readBigUInt64LE(0)) });
+    process.send({ handle: Number(childWindow.getNativeWindowHandle().readBigUInt64LE(0)), title:childWindow.getTitle() });
     return;
   }
   const host = new BrowserWindow({ show: false });
@@ -38,6 +38,13 @@ app.whenReady().then(async () => {
   try {
     const handle = Number(host.getNativeWindowHandle().readBigUInt64LE(0));
     const native = new Window(handle);
+    const originalTitle=host.getTitle();
+    for(const title of ['Multrin 标题 😀','窗😀'.repeat(1200),'']) {
+      host.setTitle(title);
+      assert.equal(native.getTitle(),title,'native title reading must preserve UTF-16 content and empty captions');
+    }
+    host.setTitle(originalTitle);
+    console.log('Native caption reads passed Unicode, long and empty titles');
     const original = addon.getWindowShellStyle(handle);
     addon.setWindowShellStyle(handle, 0x40000);
     assert(!native.isVisible(), 'style updates must not reveal hidden windows');
@@ -64,6 +71,7 @@ app.whenReady().then(async () => {
     children.push(child);
     const childInfo = await message(child);
     const foreign = new Window(childInfo.handle);
+    await waitUntil(()=>foreign.getTitle()===childInfo.title);
     foreign.setOwner(handle);
     const foreignStyle = addon.getWindowShellStyle(foreign.id);
     addon.setWindowShellStyle(foreign.id, 0x80);
@@ -74,6 +82,9 @@ app.whenReady().then(async () => {
     children.push(earlyService);
     const blocked = message(child);
     child.send('block'); await blocked;
+    const titleStart=Date.now();
+    assert.equal(foreign.getTitle(),childInfo.title,'foreign cached caption changed during GUI stall');
+    assert(Date.now()-titleStart<700,'caption polling must not wait for the foreign GUI to process text messages');
     const requested = message(earlyService);
     let mainResponded = false;
     const responseStart = Date.now();

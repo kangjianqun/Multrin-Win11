@@ -164,16 +164,18 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       const width=sizing.fixed?sizing.width:Math.max(sizing.minWidth,Math.min(surface.logicalClientWidth-(sizing.frameWidth||0),sizing.maxWidth||Infinity));
       const height=sizing.fixed?sizing.height:Math.max(sizing.minHeight,Math.min(surface.logicalClientHeight-(sizing.frameHeight||0),sizing.maxHeight||Infinity));
       const contentWidth=width+(sizing.frameWidth||0),contentHeight=height+(sizing.frameHeight||0);
+      const fills=contentWidth>=surface.logicalClientWidth&&contentHeight>=surface.logicalClientHeight;
+      const clipReady=fills?surface.regionType===0:surface.regionType>0;
       const outerWidth=contentWidth+(sizing.cropLeft||0)+(sizing.cropRight||0),outerHeight=contentHeight+(sizing.cropTop||0)+(sizing.cropBottom||0);
       const x=Math.max(0,Math.floor((surface.logicalClientWidth-contentWidth)/2))-(sizing.cropLeft||0);
       const y=Math.max(0,Math.floor((surface.logicalClientHeight-contentHeight)/2))-(sizing.cropTop||0);
       const scale=child.width/child.logicalWidth;
-      return surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
+      return clipReady&&surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
         surface.height === area.height-top && child.logicalWidth===outerWidth && child.logicalHeight===outerHeight &&
         child.logicalClientWidth===width&&child.logicalClientHeight===height&&
         Math.abs(child.x-(surface.clientX+x*scale))<=2 && Math.abs(child.y-(surface.clientY+y*scale))<=2;
     });
-  }, 'software geometry violated its original client-size limits or viewport layout');
+  }, 'software geometry or actual native clipping violated its client-size/viewport contract');
   for(const window of windows) {
     const entry=(window as any).entry,sizing=entry.embedding.sizing;
     const root: any=roots.find((item:any)=>item.id===window.id);
@@ -235,7 +237,9 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       const limit=selectedLimits(),area=host.isolatedHost.state.contentBounds;
       return (!limit.width||area.width<=limit.width+2)&&(!limit.height||area.height<=limit.height+2);
     },'tab switching left the previous software maximum on the root');
+    await verifyLayout();
   }
+  console.log('[verify] filled viewports use native parent clipping; centered content keeps its crop and switching clears obsolete regions');
   await controller.request(true); assert.equal(host.isVisible(), false);
   assert(windows.every(window => !window.isVisible()));
   await controller.request(false); assert.equal(host.isVisible(), true);
