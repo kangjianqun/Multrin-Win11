@@ -552,6 +552,16 @@ test('polling and drag callbacks stop before reading a destroyed or closing host
   assert.doesNotThrow(() => f.app.intervalCallback());
   assert.doesNotThrow(() => f.app.mouseDragWindow({}));
 });
+test('closing prevents late mouse release from committing a pending attachment', () => {
+  const f = fixture(); f.ipc.emit('toggle-attaching-1', {}, true);
+  down(f); f.flush(); let commits = 0;
+  f.app.draggedContainer = { id: 99 }; f.app.willAttachWindow = true;
+  f.app.attachNewContainer = () => { commits++; };
+  f.app.releaseInProgress = true; up(f);
+  assert.equal(commits, 0); assert.equal(f.app.draggedWindow, null);
+  down(f); f.flush(); assert.equal(f.app.draggedWindow, null);
+  assert.throws(() => f.app.prepareContainer({}), /关闭/);
+});
 test('capture cleanup is idempotent and releases only owned shortcuts and subscriptions', () => {
   const f = fixture(), container = { id: 100, windows: [{ id: 10 }] };
   f.app.containers = [container]; f.app.selectedContainer = container;

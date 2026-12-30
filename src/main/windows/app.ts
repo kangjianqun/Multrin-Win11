@@ -120,6 +120,7 @@ export class AppWindow extends DesktopWindow {
         event.preventDefault();
         if (this.releaseInProgress) return;
         this.releaseInProgress = true;
+        this.resetDragState();
         Promise.all(hosted.map(window => window.releaseForExit())).then(() => {
           this.closePrepared = true; this.close();
         }).catch(error => {
@@ -238,7 +239,7 @@ export class AppWindow extends DesktopWindow {
     });
 
     this.listen(iohook, 'mousedown', ({ x, y, button }: any) => {
-      if (button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
+      if (this.isDestroyed() || this.isClosing || button !== 1 || this.isMinimized() || this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
       this.cancelPendingAttachment();
       this.draggedWindow = null;
       this.captureFailure = null;
@@ -247,7 +248,7 @@ export class AppWindow extends DesktopWindow {
       const sequence = ++this.dragSequence;
 
       setTimeout(() => {
-        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed() || this.isBossHidden || this.isSwitchingContainer) return;
+        if (!this.mouseDown || sequence !== this.dragSequence || this.isDestroyed() || this.isClosing || this.isBossHidden || this.isSwitchingContainer) return;
         try {
           if (
             x >= this.getBounds().x &&
@@ -289,7 +290,7 @@ export class AppWindow extends DesktopWindow {
     });
 
     this.listen(iohook, 'mousedrag', async (e: any) => {
-      if (!this.mouseDown) return;
+      if (!this.mouseDown || this.isDestroyed() || this.isClosing) return;
       this.mouseMoved = true;
       try {
         this.mouseDragWindow(e);
@@ -301,6 +302,7 @@ export class AppWindow extends DesktopWindow {
 
     this.listen(iohook, 'mouseup', async (e: any) => {
       if (e.button !== 1) return;
+      if (this.isDestroyed() || this.isClosing) { this.resetDragState(); return; }
       this.mouseDown = false;
       ++this.dragSequence;
       try {
@@ -567,6 +569,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   public prepareContainer(window: ProcessWindow, dragged = true) {
+    if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭，无法添加窗口');
     const hosted = this.findHostedContainer(window.id);
     if (hosted) return hosted;
     const container = new Container(this, window, dragged);
@@ -585,6 +588,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   public attachNewContainer(container: Container, win: ProcessWindow) {
+    if (this.isDestroyed() || this.isClosing) { this.cancelPendingAttachment(); return; }
     if (!container || !win || !win.isWindow()) throw new Error('Window no longer exists');
     if (container.windows.length !== 1 || container.windows[0].id !== win.id) {
       throw new Error('Each tab must contain exactly one window');
