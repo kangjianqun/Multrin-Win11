@@ -37,9 +37,24 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert.equal(addon.getWindowOwner(window.id), entry.embedding.surface);
     assert.notEqual(entry.embedding.surface, viewHandle);
   }
-  host.setBounds({ x:120, y:140, width:950, height:720 }); await pause(200);
-  await host.isolatedHost.control('maximize'); assert(host.isMaximized());
-  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized());
+  const verifyLayout = async () => until(() => {
+    const { contentBounds: area, dpi } = host.isolatedHost.state;
+    const view = addon.inspectChildWindow(viewHandle), top = Math.floor(34*dpi/96);
+    if (view.x !== area.x || view.y !== area.y || view.width !== area.width || view.height !== area.height) return false;
+    return windows.every(window => {
+      const entry = (window as any).entry;
+      const surface = addon.inspectChildWindow(entry.embedding.surface), child = addon.inspectChildWindow(window.id);
+      return surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
+        surface.height === area.height-top && child.x === surface.x && child.y === surface.y &&
+        child.width === surface.clientWidth && child.height === surface.clientHeight;
+    });
+  }, 'native view or software geometry did not match the host client area');
+  host.setBounds({ x:120, y:140, width:950, height:720 });
+  await until(() => Math.abs(host.getBounds().width-950)<=1 && Math.abs(host.getBounds().height-720)<=1,
+    'native host did not apply the requested size');
+  await verifyLayout();
+  await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();
+  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();
   for (let index=0; index<6; index++) {
     const selected = index%2; host.selectContainer(containers[selected]);
     await until(() => windows[selected].isVisible() && !windows[1-selected].isVisible(), 'isolated switching visibility diverged');
