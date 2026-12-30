@@ -239,6 +239,12 @@ impl Host {
         self.emit_state();
         if let Some(view)=&self.view {
             if let Ok(view)=hwnd(&view.id) {
+                // Also repair any own-view geometry changed with
+                // SWP_NOSENDCHANGING. Never resize/repaint an aligned view.
+                if IsIconic(self.window)==0 {
+                    let mut rect:RECT=zeroed();GetClientRect(self.window,&mut rect);
+                    position(view,self.window,0,0,rect.right,rect.bottom,SWP_ASYNCWINDOWPOS);
+                }
                 if !GetWindow(view,GW_HWNDNEXT).is_null() { SetWindowPos(view,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS); }
             }
         }

@@ -24,7 +24,7 @@ const ended = child => child.exitCode !== null || child.signalCode !== null;
 app.whenReady().then(async()=>{
   let code=0;
   try {
-    if (sizingPair) assert(sizingPair.length===2&&sizingPair.every(mode=>['fixed','bounded','free'].includes(mode)));
+    if (sizingPair) assert(sizingPair.length===2&&sizingPair.every(mode=>['fixed','bounded','drag-bounded','free'].includes(mode)));
     if (dpiPair) {
       assert.equal(dpiPair.length, 2);
       assert(dpiPair.every(mode => ['unaware', 'system', 'per-monitor', 'per-monitor-v2', 'unaware-gdi'].includes(mode)));
@@ -78,6 +78,25 @@ app.whenReady().then(async()=>{
       assert(addon.isWindow(entry.id));assert.equal(addon.getChildWindowToken(entry.id),entry.embedding.token);
     }
     console.log(`${packaged ? 'Packaged' : 'Source'} isolated host passed sibling branches, resize, maximize, switching, boss visibility and close guards`);
+    if(dpiPair&&!normalClose) {
+      const selected=result.entries.find(entry=>addon.isWindowVisible(entry.id));
+      assert(selected,'no visible software for input checks');const probe=children[roots.findIndex(root=>root.id===selected.id)];
+      const input=action=>new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{probe.removeListener('message',receive);reject(Error(`real input ${action} timed out`));},10000);
+        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action});
+      });
+      const before=addon.inspectChildWindow(Number(nativeHost.id));
+      assert.equal((await input('drag-toolbar')).event,'drag-complete');
+      await until(()=>{
+        const now=addon.inspectChildWindow(Number(nativeHost.id));return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;
+      },'dragging the REAL toolbar moved only the Electron child instead of the native root');
+      const root=addon.inspectChildWindow(Number(nativeHost.id)),view=addon.inspectChildWindow(result.view);
+      assert.equal(view.x,root.clientX);assert.equal(view.y,root.clientY);assert.equal(view.width,root.clientWidth);assert.equal(view.height,root.clientHeight);
+      const click=await input('click');assert.equal(click.event,'click');
+      assert(Math.abs(click.x-click.cursorX)<=1&&Math.abs(click.y-click.cursorY)<=1,JSON.stringify(click));
+      assert(Math.abs(click.x-24)<=1&&Math.abs(click.y-36)<=1,JSON.stringify(click));
+      console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
+    }
     let dialog;
     if(!normalClose) {
       dialog=await new Promise((resolve,reject)=>{

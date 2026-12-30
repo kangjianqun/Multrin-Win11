@@ -18,6 +18,34 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const roots = JSON.parse(app.commandLine.getSwitchValue('verify-foreign-windows'));
   assert(Array.isArray(roots) && roots.length === 2);
   const viewHandle = host.getHandle(), windows: ProcessWindow[] = [], containers: any[] = [];
+  // Reproduce a FIRST attach which fails after changing the foreign HWND.
+  // Rollback must keep the UI aligned and make the same app attachable again.
+  const failed=new ProcessWindow(roots[0].id,host),failedContainer=host.prepareContainer(failed,true);
+  const driver=(failed as any).driver,execute=driver.execute.bind(driver);
+  driver.execute=async(command:any,current:any)=>{
+    const result=await execute(command,current);
+    if(command.type==='attach-child')throw new Error('Injected first-attachment failure');
+    return result;
+  };
+  await host.attachNewContainer(failedContainer,failed);
+  assert.equal(host.containers.length,0);assert.equal(addon.getChildWindowToken(roots[0].id),0);
+  const restored=addon.inspectChildWindow(roots[0].id);
+  assert.equal(restored.style,roots[0].originalClient.style);assert.equal(restored.exStyle,roots[0].originalClient.exStyle);
+  assert.equal(restored.parent,roots[0].originalClient.parent);
+  assert(addon.isWindowVisible(roots[0].id));
+  const rootBefore=addon.inspectChildWindow(host.getHandle());
+  host.nativeWindow.setBounds({x:70,y:60,width:300,height:150});
+  await until(()=>{
+    const view=addon.inspectChildWindow(viewHandle),root=addon.inspectChildWindow(host.getHandle());
+    return view.x===root.clientX&&view.y===root.clientY&&view.width===root.clientWidth&&view.height===root.clientHeight;
+  },'a failed first attachment left a movable/shrunken Electron view inside the native shell');
+  const rootAfter=addon.inspectChildWindow(host.getHandle());
+  for(const key of ['x','y','width','height'])assert.equal(rootAfter[key],rootBefore[key]);
+  await pause(150);
+  const page=await host.webContents.executeJavaScript('({width:innerWidth,height:innerHeight,scale:devicePixelRatio})');
+  assert(Math.abs(page.width*page.scale-rootAfter.clientWidth)<=2&&Math.abs(page.height*page.scale-rootAfter.clientHeight)<=2,
+    `UI render viewport detached from its HWND: ${JSON.stringify({page,rootAfter})}`);
+  console.log('[verify] first attach rollback preserved software and a constrained UI; retrying the same HWND');
   for (const root of roots) {
     assert.equal(addon.initWindow(root.id).processId, root.processId);
     assert.equal(addon.getProcessStamp(root.processId), root.stamp);
@@ -77,7 +105,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     if(root.sizingMode==='fixed') {
       assert(sizing.fixed);assert.equal(sizing.width,root.originalClient.logicalClientWidth);assert.equal(sizing.height,root.originalClient.logicalClientHeight);
     }
-    if(root.sizingMode==='bounded') {
+    if(root.sizingMode==='bounded'||root.sizingMode==='drag-bounded') {
       assert.equal(sizing.minWidth,360);assert.equal(sizing.minHeight,260);
       assert.equal(sizing.maxWidth,680);assert.equal(sizing.maxHeight,460);
     }
@@ -91,7 +119,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   assert(Math.abs(maximized.x-work.x)<=1&&Math.abs(maximized.y-work.y)<=1&&Math.abs(maximized.width-work.width)<=1&&Math.abs(maximized.height-work.height)<=1,
     `maximized content must fit the work area: ${JSON.stringify({maximized,work,native:host.isolatedHost.state})}`);
   await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();verifyFrame();
-  if(roots.some((root:any)=>root.sizingMode==='fixed'||root.sizingMode==='bounded')) {
+  if(roots.some((root:any)=>root.sizingMode!=='free')) {
     host.setBounds({x:120,y:140,width:300,height:200});
     await until(()=>Math.abs(host.getBounds().width-300)<=1,'small host size was not applied');await verifyLayout();verifyFrame();
     for(const window of windows) {

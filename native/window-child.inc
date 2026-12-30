@@ -120,8 +120,10 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
         if (!GetClientRect(hwnd, &client) || !GetWindowRect(hwnd, &outer) || client.right <= 0 || client.bottom <= 0) {
             multrinChildError(env, "软件客户区尺寸不可用，请先还原软件窗口"); return result;
         }
-        const bool fixed = !(style & WS_THICKFRAME);
+        bool fixed = !(style & WS_THICKFRAME);
+        const char* sizingSource = fixed ? "fixed-style" : "minmax-and-drag";
         LONG minWidth=1,minHeight=1,maxWidth=0,maxHeight=0;
+        auto lower=[](LONG a,LONG b){return a<b?a:b;};auto upper=[](LONG a,LONG b){return a>b?a:b;};
         if (!fixed) {
             const LONG frameWidth=(outer.right-outer.left)-client.right, frameHeight=(outer.bottom-outer.top)-client.bottom;
             MINMAXINFO limits{};
@@ -141,6 +143,38 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
             if((maxWidth && maxWidth<minWidth)||(maxHeight && maxHeight<minHeight)) {
                 multrinChildError(env,"软件返回的尺寸限制无效，暂无法嵌入"); return result;
             }
+            // SetWindowPos does NOT run the interactive sizing loop. Games
+            // commonly clamp WM_SIZING instead of WM_GETMINMAXINFO; ignoring
+            // that rectangle stretches the render area past its input model.
+            // Ask about proposed rectangles BEFORE removing the original
+            // frame. Never apply these rectangles or enter a fake move loop.
+            auto query = [&](LONG width, LONG height, bool maximum) {
+                RECT proposed{outer.left,outer.top,outer.left+width+frameWidth,outer.top+height+frameHeight};
+                const RECT requested=proposed; DWORD_PTR handled=0;
+                if (!SendMessageTimeoutW(hwnd,WM_SIZING,WMSZ_BOTTOMRIGHT,reinterpret_cast<LPARAM>(&proposed),
+                    SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,350,&handled)) return false;
+                const LONG acceptedWidth=(proposed.right-proposed.left)-frameWidth;
+                const LONG acceptedHeight=(proposed.bottom-proposed.top)-frameHeight;
+                if (acceptedWidth<1 || acceptedHeight<1 || acceptedWidth>1000000 || acceptedHeight>1000000) return false;
+                if (maximum) {
+                    if(acceptedWidth<width)maxWidth=maxWidth?lower(maxWidth,acceptedWidth):acceptedWidth;
+                    if(acceptedHeight<height)maxHeight=maxHeight?lower(maxHeight,acceptedHeight):acceptedHeight;
+                } else {
+                    if(acceptedWidth>width)minWidth=upper(minWidth,acceptedWidth);
+                    if(acceptedHeight>height)minHeight=upper(minHeight,acceptedHeight);
+                }
+                if (proposed.right-proposed.left!=requested.right-requested.left ||
+                    proposed.bottom-proposed.top!=requested.bottom-requested.top) sizingSource="interactive-sizing";
+                return true;
+            };
+            const LONG largeWidth=maxWidth?maxWidth:upper(client.right*2,GetSystemMetrics(SM_CXMAXTRACK)*2-frameWidth);
+            const LONG largeHeight=maxHeight?maxHeight:upper(client.bottom*2,GetSystemMetrics(SM_CYMAXTRACK)*2-frameHeight);
+            if (!query(lower(largeWidth,32700L),lower(largeHeight,32700L),true) || !query(minWidth,minHeight,false) ||
+                (maxWidth && maxWidth<minWidth) || (maxHeight && maxHeight<minHeight)) {
+                // A custom/aspect-dependent or nonresponsive resize contract
+                // cannot safely be inferred. Keep its known-good client size.
+                fixed=true;minWidth=minHeight=1;maxWidth=maxHeight=0;sizingSource="preserve-original";
+            }
         }
         auto sizing=Napi::Object::New(env);
         sizing.Set("fixed",Napi::Boolean::New(env,fixed));
@@ -158,6 +192,8 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
         sizing.Set("frameWidth",Napi::Number::New(env,remaining.right-remaining.left+((childStyle&WS_VSCROLL)?GetSystemMetrics(SM_CXVSCROLL):0)));
         sizing.Set("frameHeight",Napi::Number::New(env,remaining.bottom-remaining.top+((childStyle&WS_HSCROLL)?GetSystemMetrics(SM_CYHSCROLL):0)));
         result.Set("sizing",sizing);
+        result.Set("sizingSource",Napi::String::New(env,sizingSource));
+        result.Set("dpiMode",Napi::String::New(env,multrinDpiName(hwnd)));
     }
     result.Set("style", Napi::Number::New(env, static_cast<DWORD>(style)));
     result.Set("exStyle", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE))));

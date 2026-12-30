@@ -8,7 +8,7 @@ export const AttachmentErrorButton = styled.button`
 
 
 export const StyledToolbar = styled.div`
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
   position: relative;
   z-index: 100;
   display: flex;
@@ -21,13 +21,14 @@ export const StyledToolbar = styled.div`
 `;
 
 export const WindowDragHandle = styled.div`
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
   flex: 0 0 56px;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   user-select: none;
+  cursor: move;
   color: ${(props: any) => props.theme.foreground};
   opacity: 0.75;
   svg { pointer-events: none; }

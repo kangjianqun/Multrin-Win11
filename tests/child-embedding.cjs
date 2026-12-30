@@ -135,7 +135,7 @@ const settle = () => new Promise(setImmediate);
     fs.writeFileSync(path.join(dir, 'lib/windows.cc'), 'Napi::Object Init (Napi::Env env, Napi::Object exports) { return exports; }');
     const patch = require('../scripts/patch-window-shell'); patch(dir); patch(dir);
     const source = fs.readFileSync(path.join(dir, 'lib/windows.cc'), 'utf8');
-    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface']) {
+    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface', 'beginWindowMove']) {
       assert.equal(source.split(`exports.Set("${name}"`).length - 1, 1);
     }
     assert(fs.existsSync(path.join(dir, 'lib/multrin-window-child.inc')));

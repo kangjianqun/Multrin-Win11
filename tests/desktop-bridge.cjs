@@ -38,7 +38,8 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   Object.assign(settings,{isLoaded:false,object:{dark:true,bossKey:'F8'}});
   const host={id:10,webContents:main,containers:[{id:50}],isDestroyed:()=>false,isAttachingEnabled:false,
     menu:{webContents:menu,isDestroyed:()=>false,toggle:()=>calls.push('toggle')},getTitle:()=>'Multrin',
-    setTitle:title=>calls.push(['title',title]),close:()=>calls.push('close'),minimize:()=>calls.push('minimize')};
+    setTitle:title=>calls.push(['title',title]),close:()=>calls.push('close'),minimize:()=>calls.push('minimize'),
+    beginMove:()=>{calls.push('move');return true;}};
   const {registerDesktopIpc}=load('src/main/desktop-ipc.ts',{
     electron:{ipcMain:nativeIpc,Menu:{buildFromTemplate:items=>({popup:()=>menus.push(items)})}},
     '../shared/desktop':protocol,'./renderer-events':{emitRendererEvent:(target,...args)=>calls.push([target,...args])},
@@ -49,6 +50,9 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   await assert.rejects(handler({sender:main,senderFrame:{}},{action:'bootstrap'}));
   await assert.rejects(request({action:'set-attaching',value:'yes'}));
   console.log('PASS main IPC verifies the exact sender and independently validates payloads');
+  await assert.rejects(request({action:'move-window'},menu));
+  assert.equal((await request({action:'move-window'})).ok,true);assert.equal(calls.at(-1),'move');
+  console.log('PASS explicit native move command targets the owning main window and rejects menu senders');
   let settled=false; const boot=request({action:'bootstrap'}).then(value=>{settled=true;return value;});
   await Promise.resolve(); assert.equal(settled,false);
   settings.isLoaded=true; settings.emit('load');

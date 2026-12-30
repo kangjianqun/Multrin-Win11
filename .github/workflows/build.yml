@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate window dragging and game sizing
 
 on:
+  push:
+    branches: ['codex/drag-input-check-20261222']
   workflow_dispatch:
     inputs:
       installer:
@@ -107,6 +109,9 @@ jobs:
       - name: Check one title bar, fixed sizing, limits and native scrolling
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --sizing-pair=fixed,bounded
 
+      - name: Check game drag-only size limits, failed attachment retry and real mouse input
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --sizing-pair=bounded,drag-bounded
+
       - name: Build Windows x64 installer
         if: inputs.installer
         run: npm run package-win-local
@@ -131,6 +136,10 @@ jobs:
       - name: Check packaged frame and software sizing constraints
         if: inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --sizing-pair=fixed,bounded
+
+      - name: Check packaged drag-only limits and actual input
+        if: inputs.installer
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --sizing-pair=bounded,drag-bounded
 
       - name: Upload Windows downloads
         if: inputs.installer

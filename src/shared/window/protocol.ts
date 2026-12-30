@@ -39,6 +39,8 @@ export interface RecoveryWindow extends WindowIdentity {
     exStyle: number;
     focus?: number;
     sizing?: WindowSizing;
+    sizingSource?: string;
+    dpiMode?: string;
     isolated?: boolean;
     hostProcessId?: number;
     hostStamp?: string;

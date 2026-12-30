@@ -19,6 +19,12 @@ export class DesktopWindow {
     this.nativeWindow.once('closed', () => this.hostController?.end());
   }
   public get id() { return this.nativeWindow.id; }
+  public beginMove() {
+    if (process.platform !== 'win32') return false;
+    const addon = require('node-window-manager').addon;
+    const handle = this.hostController?.id || Number(this.nativeWindow.getNativeWindowHandle().readBigUInt64LE(0));
+    return addon.beginWindowMove(handle);
+  }
   public get webContents() { return this.nativeWindow.webContents; }
   public on(event: string, listener: (...args: any[]) => void) { if (hostedEvents.has(event)) this.geometryEvents.on(event, listener); else this.nativeWindow.on(event as any, listener); return this; }
   public once(event: string, listener: (...args: any[]) => void) { if (hostedEvents.has(event)) this.geometryEvents.once(event, listener); else this.nativeWindow.once(event as any, listener); return this; }

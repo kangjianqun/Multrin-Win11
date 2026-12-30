@@ -5,12 +5,27 @@ fn main() {}
 #[cfg(windows)]
 fn main() { unsafe {
     use std::{io::{self, BufRead, Write}, mem::zeroed, ptr::{null, null_mut}};
-    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT, POINT}, Graphics::Gdi::{ClientToScreen,ScreenToClient},
         System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId}},
-        UI::{HiDpi::*, WindowsAndMessaging::*}};
+        UI::{HiDpi::*, WindowsAndMessaging::*, Input::KeyboardAndMouse::*}};
     fn wide(value:&str)->Vec<u16>{value.encode_utf16().chain(Some(0)).collect()}
     static SIZING:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
     unsafe extern "system" fn procedure(window:HWND,message:u32,w:WPARAM,l:LPARAM)->LRESULT{
+        if message==WM_SIZING && SIZING.load(std::sync::atomic::Ordering::Relaxed)==3 {
+            // A game-like window whose limits live ONLY in the mouse resize
+            // loop. WM_GETMINMAXINFO and WS_THICKFRAME alone miss them.
+            let rect=&mut *(l as *mut RECT);let dpi=GetDpiForWindow(window).max(96);
+            let style=GetWindowLongPtrW(window,GWL_STYLE) as u32;let ex=GetWindowLongPtrW(window,GWL_EXSTYLE) as u32;
+            let mut frame:RECT=zeroed();AdjustWindowRectExForDpi(&mut frame,style,0,ex,dpi);
+            let fw=frame.right-frame.left;let fh=frame.bottom-frame.top;
+            rect.right=rect.left+(rect.right-rect.left-fw).clamp(360,680)+fw;
+            rect.bottom=rect.top+(rect.bottom-rect.top-fh).clamp(260,460)+fh;return 1;
+        }
+        if message==WM_LBUTTONDOWN {
+            let mut cursor:POINT=zeroed();GetCursorPos(&mut cursor);ScreenToClient(window,&mut cursor);
+            println!("{}",serde_json::json!({"event":"click","x":l as i16,"y":(l>>16) as i16,"cursorX":cursor.x,"cursorY":cursor.y}));
+            io::stdout().flush().unwrap();return 0;
+        }
         if message==WM_GETMINMAXINFO && SIZING.load(std::sync::atomic::Ordering::Relaxed)==2 {
             let limits=&mut *(l as *mut MINMAXINFO);let dpi=GetDpiForWindow(window).max(96);
             let style=GetWindowLongPtrW(window,GWL_STYLE) as u32;let ex=GetWindowLongPtrW(window,GWL_EXSTYLE) as u32;
@@ -30,7 +45,7 @@ fn main() { unsafe {
     }
     let mode=std::env::args().nth(1).unwrap_or("unaware".into());
     let sizing=std::env::args().nth(2).unwrap_or("free".into());
-    SIZING.store(match sizing.as_str(){"free"=>0,"fixed"=>1,"bounded"=>2,_=>panic!("invalid sizing probe")},std::sync::atomic::Ordering::Relaxed);
+    SIZING.store(match sizing.as_str(){"free"=>0,"fixed"=>1,"bounded"=>2,"drag-bounded"=>3,_=>panic!("invalid sizing probe")},std::sync::atomic::Ordering::Relaxed);
     let context=match mode.as_str(){
         "unaware"=>DPI_AWARENESS_CONTEXT_UNAWARE,"system"=>DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
         "per-monitor"=>DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE,
@@ -58,6 +73,8 @@ fn main() { unsafe {
         for line in io::stdin().lock().lines(){
             if let Ok(line)=line {
                 if line.contains("create-dialog"){PostThreadMessageW(thread,WM_APP+1,0,0);}
+                else if line.contains("drag-toolbar"){PostThreadMessageW(thread,WM_APP+3,0,0);}
+                else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
         PostThreadMessageW(thread,WM_QUIT,0,0);
@@ -65,6 +82,30 @@ fn main() { unsafe {
     while GetMessageW(&mut message,null_mut(),0,0)>0{
         if message.message==WM_APP+1 {
             let dialog=create(root,"New DPI owned dialog");send(dialog,sentinel,&mode);continue;
+        }
+        if message.message==WM_APP+2 || message.message==WM_APP+3 {
+            let drag=message.message==WM_APP+3;
+            // This is a disposable CI probe, never user software. Inject real
+            // input so OS hit-testing and client/screen conversion are tested.
+            let previous=SetThreadDpiAwarenessContext(if drag{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}else{GetWindowDpiAwarenessContext(root)});
+            let target=if drag{GetAncestor(root,GA_ROOT)}else{root};let mut client:RECT=zeroed();GetClientRect(target,&mut client);
+            let dpi=GetDpiForWindow(target).max(96) as i32;
+            let mut point=if drag{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
+            ClientToScreen(target,&mut point);
+            if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
+            SetThreadDpiAwarenessContext(previous);
+            std::thread::spawn(move||{
+                unsafe fn button(flags:u32){
+                    let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;event.Anonymous.mi.dwFlags=flags;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                }
+                SetPhysicalCursorPos(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));button(MOUSEEVENTF_LEFTDOWN);
+                std::thread::sleep(std::time::Duration::from_millis(160));
+                if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*12,point.y+step*6);std::thread::sleep(std::time::Duration::from_millis(30));}}
+                button(MOUSEEVENTF_LEFTUP);
+                if drag{println!("{}",serde_json::json!({"event":"drag-complete"}));io::stdout().flush().unwrap();}
+            });
+            continue;
         }
         TranslateMessage(&message);DispatchMessageW(&message);
     }

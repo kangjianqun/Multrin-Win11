@@ -71,6 +71,7 @@ export class ProcessWindow {
       const host = await this.parentWindow.ensureNativeHost();
       this.entry.host = host.id;
       await this.driver.prepareEmbedding(this.entry, host);
+      windowRecovery.log(`child sizing hwnd=${this.id}: ${JSON.stringify(this.entry.embedding)}`);
       try { windowRecovery.track(this.entry); }
       catch (error) { await this.driver.destroySurface(this.entry); this.entry = undefined; throw error; }
       this.hosted = true;

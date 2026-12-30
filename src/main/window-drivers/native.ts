@@ -47,6 +47,7 @@ export class NativeWindowDriver implements WindowDriver {
     // Electron GUI thread and capture before changing any external style.
     const snapshot = await this.execute({ type: 'capture-child', entry });
     if (!snapshot?.sizing) throw new Error('无法读取软件的原始尺寸规则');
+    // The log records the actual window contract, not a software-name rule.
     if (typeof process !== 'undefined' && process.argv?.some(value => value.startsWith('--verify-'))) {
       console.log('[verify] software sizing', JSON.stringify(snapshot.sizing));
     }
