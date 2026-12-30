@@ -151,8 +151,11 @@ app.whenReady().then(async () => {
     children.push(watcher);
     await until(() => fs.existsSync(`${manifest}.ready`), 'child recovery watchdog did not become ready');
     await rpc({ type: 'attach-child', entry: crashEntry }); await visibility(crashEntry, true);
+    console.log('Crash probe before host termination', JSON.stringify({ entry: crashEntry,
+      token: addon.getChildWindowToken(crashEntry.id), state: addon.inspectChildWindow(crashEntry.id) }));
     foreignHost.kill();
     await until(() => watcher.exitCode !== null, 'child recovery after real host termination timed out', 20000);
+    console.log('Crash recovery trace', fs.readFileSync(path.join(directory, 'recovery.log'), 'utf8'));
     assert.equal(watcher.exitCode, 0); assert(addon.isWindow(crashEntry.id), 'foreign root was lost when its host terminated');
     assert(addon.isWindowVisible(crashEntry.id));
     assert.equal((addon.inspectChildWindow(crashEntry.id).style | 0x10000000) >>> 0,

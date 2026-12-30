@@ -4,13 +4,13 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 async function recoverOne(entry, addon) {
-  if (!addon.isWindow(entry.id)) return;
+  if (!addon.isWindow(entry.id)) return 'gone';
   const current = addon.initWindow(entry.id);
-  if (current.processId !== entry.processId) return; // HWND was reused.
-  if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return;
+  if (current.processId !== entry.processId) return 'window-identity-changed'; // HWND was reused.
+  if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return 'process-identity-changed';
   if (entry.embedding) {
     if (!addon.restoreChildWindow(entry)) throw Error('Cannot detach embedded window; recovery record retained');
-    return;
+    return 'child-restored';
   }
   if (entry.auxiliary && !entry.restoreVisible) return;
   const owner = addon.getWindowOwner(entry.id);
@@ -145,7 +145,13 @@ async function run(args) {
     `${new Date().toISOString()} ${message}\n`);
   if (entryIndex !== undefined) {
     const entry = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows[Number(entryIndex)];
-    await recoverOne(entry, require(modulePath).addon);
+    const native = require(modulePath).addon;
+    const result = await recoverOne(entry, native);
+    log(`entry ${entry.id}: ${result || 'restored'}; ` + JSON.stringify(entry.embedding ? {
+      expected: entry, current: native.isWindow(entry.id) ? native.initWindow(entry.id) : null,
+      stamp: native.getProcessStamp(entry.processId), token: native.getChildWindowToken(entry.id),
+      state: native.inspectChildWindow(entry.id), visible: native.isWindowVisible(entry.id),
+    } : {}));
     return;
   }
   const addon = require(modulePath).addon;
