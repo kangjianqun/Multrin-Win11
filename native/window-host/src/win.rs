@@ -241,8 +241,14 @@ impl Host {
             let next=(foreground as usize,active);let previous=surface.application_active.get();
             let other=if active{previous.map(|value|value.0 as HWND).unwrap_or(null_mut())}else{foreground};
             let other_thread=if other.is_null(){0}else{GetWindowThreadProcessId(other,null_mut())};
+            if previous.is_some_and(|value|value.1==active&&!active) {
+                surface.application_active.set(Some(next));continue;
+            }
             if previous!=Some(next)&&PostMessageW(surface.software,WM_ACTIVATEAPP,active as usize,other_thread as isize)!=0 {
                 surface.application_active.set(Some(next));
+                output(json!({"version":VERSION,"session":self.session,"event":"diagnostic",
+                    "message":format!("embedded activation hwnd={} pid={} active={} foreground={}",
+                        surface.software as usize,surface.software_pid,active,foreground as usize)}));
             }
         }
     }

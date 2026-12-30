@@ -394,7 +394,8 @@ export class AppWindow extends DesktopWindow {
         !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
       if(!window||!current())return;
       this.nativeFocusPending=true;
-      window.focusIfForeground(current).catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
+      window.focusIfForeground(current).then(focused=>windowRecovery.log(`native keyboard focus hwnd=${window.id} accepted=${focused===true}`))
+        .catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
         .finally(()=>{this.nativeFocusPending=false;});
     });
     const view = this.getHandle();

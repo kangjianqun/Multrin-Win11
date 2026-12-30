@@ -421,7 +421,10 @@ Napi::Boolean multrinFocusChild(const Napi::CallbackInfo& info) {
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     if (GetGUIThreadInfo(target, &gui) && IsChild(hwnd, gui.hwndFocus)) desired = gui.hwndFocus;
     SetFocus(desired);
-    bool focused = GetFocus() == hwnd || IsChild(hwnd, GetFocus());
     AttachThreadInput(worker, target, FALSE);
+    // Confirm the actual recipient AFTER leaving the temporary input join.
+    // Success inside the joined queue alone is not a stable focus result.
+    GUITHREADINFO after{};after.cbSize=sizeof(after);
+    const bool focused=GetGUIThreadInfo(target,&after)&&(after.hwndFocus==hwnd||IsChild(hwnd,after.hwndFocus));
     return Napi::Boolean::New(info.Env(), focused);
 }

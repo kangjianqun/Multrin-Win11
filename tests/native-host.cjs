@@ -46,6 +46,10 @@ function fixture(timeout=500) {
   console.log('PASS native host state events handle fragmented frames and reject unsafe HWND values');
   f=fixture();await f.client.ready;let focused;
   f.client.on('focus-requested',surface=>{focused=surface;});
+  let diagnostic;
+  f.client.on('diagnostic',message=>{diagnostic=message;});
+  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'diagnostic',message:'embedded activation active=true'})+'\n'));
+  assert.equal(diagnostic,'embedded activation active=true');
   f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'focus-requested',surface:'44',token:123})+'\n'));
   assert.equal(focused.id,44);assert.equal(focused.token,123);
   f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'focus-requested',surface:'44',token:0})+'\n'));
