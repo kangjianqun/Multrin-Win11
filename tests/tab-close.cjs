@@ -60,186 +60,87 @@ new exportsObject.Tab(99, 'Restored', undefined, false);
 assert.equal(store.tabsStore.selectedTabId, selectedBeforeRestore);
 assert.equal(messages.length, 0);
 console.log('PASS recreating a failed-close tab does not activate it or override the current selection');
-// Window recovery must finish before destroying the host, and delayed drags
-// must not dereference an already destroyed host.
-(async () => {
-const { EventEmitter } = require('events');
-const hooks = new EventEmitter(), nativeExports = {};
-const nativeInstances = new Map(), visibilityTimers = [], visibilityRequests = [], trackedWindows = [], forgottenWindows = [];
-let clock = 0, visibilityResponds = true, collectGate = null, collectionRows = [];
-const workerTrace = [];
-const registrationOperations = [];
-const tickVisibility = () => { clock += 30; visibilityTimers.splice(0).forEach(fn => fn()); };
-class NativeWindow {
-  constructor(id) { this.id = id; this.processId = 100 + id; nativeInstances.set(id, this); this.nativeVisible = true; this.bounds = { x: 20, y: 30, width: 400, height: 300 }; }
-  getBounds() { return this.bounds; }
-  setBounds(value) { this.bounds = { ...this.bounds, ...value }; }
-  isWindow() { return true; }
-  setOwner(value) { registrationOperations.push([this.id, 'owner']); this.owner = value; }
-  getOwner() { return { id: this.owner }; }
-  getMonitor() { return { getScaleFactor: () => 1 }; }
-  setOpacity(value) { this.opacity = value; }
-  toggleTransparency() {}
-  bringToTop() {}
-  show() {
-    this.showCalls = (this.showCalls || 0) + 1; this.nativeVisible = true;
+// Native child hosting is the only attachment path.
+(async()=>{
+  const hooks=new (require('events').EventEmitter)(),nativeExports={},driverExports={};
+  const instances=new Map(),surfaces=new Set(),trace=[],tracked=[],forgotten=[];
+  let visibilityResponds=true,collectGate=null,rows=[],failCapture=false;
+  class NativeWindow {
+    constructor(id){this.id=id;this.processId=100+id;this.visible=true;this.owner=0;this.shell=0x40000;instances.set(id,this);}
+    getBounds(){return{x:20,y:30,width:400,height:300};}getMonitor(){return{getScaleFactor:()=>1};}
+    getTitle(){return'probe';}isWindow(){return true;}isVisible(){return this.visible;}
+    setOwner(){throw Error('independent-window fallback must not be used');}
+    setOpacity(){throw Error('transparent parking must not be used');}
   }
-  isVisible() { return this.nativeVisible; }
-  hide() { this.nativeVisible = false; }
-}
-let shellStyle = 0x40000, shellWrites = 0;
-const legacyDriverExports = {};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/window-drivers/legacy.ts'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
-}).outputText, { exports: legacyDriverExports, require(name) {
-  if (name === 'node-window-manager') return { Window: NativeWindow, get addon() { return shellAddon; } };
-  if (name === 'crypto') return require('crypto');
-  if (name === '~/renderer/views/app/constants/design') return { TOOLBAR_HEIGHT: 40 };
-  throw Error(name);
-} });
-const shellAddon = {
-  getWindowShellStyle: () => shellStyle,
-  getProcessStamp: () => "stamp",
-  getWindowOwner: id => nativeInstances.get(id).owner || 0,
-  getWindowBounds: id => nativeInstances.get(id).getBounds(),
-  showHostedWindowAsync(id, visible) { visibilityRequests.push([id, visible]); if (visibilityResponds) nativeInstances.get(id).nativeVisible = visible; return true; },
-  setWindowShellStyle(id, value) { registrationOperations.push([id, 'style']); if (value !== shellStyle) shellWrites++; shellStyle = value; },
-};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/main/process-window.ts'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 },
-}).outputText, { exports: nativeExports, process: { platform: 'win32' },
-  setTimeout: fn => visibilityTimers.push(fn), Date: { now: () => clock }, require: name => {
-  if (name === './window-drivers/legacy') return legacyDriverExports;
-  if (name === '~/renderer/views/app/constants/design') return { TOOLBAR_HEIGHT: 40 };
-  if (name === 'node-window-manager') return { Window: NativeWindow, addon: shellAddon };
-  if (name === '.') return { iohook: hooks, windowExecutor: { async run(command) {
-    const target = nativeInstances.get(command.entry.id);
-    workerTrace.push(command);
-    if (command.type === 'collect') { if (collectGate) await collectGate; return collectionRows; }
-    if (command.type === 'release') { target.owner = null; target.nativeVisible = true; shellStyle = command.entry.shellStyle; return true; }
-    if (command.type === 'activate') return true;
-    visibilityRequests.push([command.entry.id, command.visible]);
-    if (!visibilityResponds) throw Error('Window visibility timed out');
-    target.nativeVisible = command.visible; return { visible: command.visible };
-  } }, windowRecovery: { track(value) { trackedWindows.push(value); }, forget(id) { forgottenWindows.push(id); } } };
-  if (name === 'os') return { release: () => '10' };
-  throw Error(name);
-} });
-const hosted = new nativeExports.ProcessWindow(1, { getBounds() { throw Error('host destroyed'); } });
-hosted.setBounds({ width: 900 }); hosted.detach(true);
-assert.equal(nativeInstances.get(hosted.id).owner, null); assert.equal(nativeInstances.get(hosted.id).opacity, 1); assert.equal(hosted.getBounds().width, 400);
-console.log('PASS explicit detach restores visibility and ownership synchronously');
-nativeInstances.get(hosted.id).owner = 123; hosted.detach(false); hooks.emit('mouseup');
-assert.equal(nativeInstances.get(hosted.id).owner, null);
-console.log('PASS delayed detach works even after its host has been destroyed');
-
-// Native visibility must change; alpha=0 alone would fail these assertions.
-nativeInstances.get(hosted.id).owner = 123;
-hosted.show(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, true);
-hosted.hide(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, false);
-assert.equal(nativeInstances.get(hosted.id).opacity, 1, 'native hide must not merely set alpha to zero');
-assert.equal(nativeInstances.get(hosted.id).owner, 123, 'hiding must preserve its Multrin owner');
-hosted.show(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, true); assert.equal(nativeInstances.get(hosted.id).owner, 123);
-console.log('PASS native hide/show changes visibility and preserves owner across boss-key cycles');
-
-const nativeShows = nativeInstances.get(hosted.id).showCalls;
-hosted.parkForSwitch();
-assert.equal(nativeInstances.get(hosted.id).nativeVisible, true); assert.equal(nativeInstances.get(hosted.id).opacity, 0);
-assert.equal(nativeInstances.get(hosted.id).owner, 123);
-hosted.show(); assert.equal(nativeInstances.get(hosted.id).opacity, 1);
-assert.equal(nativeInstances.get(hosted.id).showCalls, nativeShows, 'normal switch must not call native ShowWindow again');
-hosted.hide(); assert.equal(nativeInstances.get(hosted.id).nativeVisible, false);
-hosted.show(); assert.equal(nativeInstances.get(hosted.id).showCalls, nativeShows + 1);
-console.log('PASS ordinary parked tabs avoid native show transitions; full hide still requires native show');
-
-const shellWindow = new nativeExports.ProcessWindow(2, { getHandle: () => 123 });
-shellWindow.bringToTop = () => { throw Error('hosted windows must not use topmost pulses'); };
-shellWindow.attachToHost();
-assert.deepEqual(registrationOperations.filter(item => item[0] === 2).map(item => item[1]), ['style', 'owner']);
-console.log('PASS incoming style refresh completes before assigning the host owner');
-assert.equal(nativeInstances.get(shellWindow.id).owner, 123);
-assert.equal(shellStyle, 0x80, 'hosted apps must not force a separate taskbar entry');
-shellWindow.hide();
-// Ordinary switching must never rewrite another process's owner or shell styles.
-const writes = shellWrites;
-shellWindow.show();
-const showCalls = nativeInstances.get(shellWindow.id).showCalls;
-shellWindow.parkForSwitch(); shellWindow.show();
-assert.equal(shellWrites, writes, 'switching must not rewrite shell flags');
-assert.equal(nativeInstances.get(shellWindow.id).showCalls, showCalls, 'ordinary switching still avoids native show');
-shellWindow.attachToHost(); // Must not overwrite the original flags on reattach.
-await shellWindow.releaseForExit();
-assert.equal(shellStyle, 0x40000, 'detach must restore the original taskbar flags');
-assert.equal(nativeInstances.get(shellWindow.id).owner, null);
-assert(trackedWindows.some(w => w.id === 2 && w.processId === 102 && w.shellStyle === 0x40000));
-assert(forgottenWindows.includes(2));
-console.log('PASS recovery state is captured at attachment and original flags return on detach');
-
-shellStyle = 0x80;
-const originallyTool = new nativeExports.ProcessWindow(3, { getHandle: () => 123 });
-originallyTool.attachToHost(); await originallyTool.releaseForExit();
-assert.equal(shellStyle, 0x80, 'original tool windows must remain tool windows after detach');
-console.log('PASS detach preserves originally hidden taskbar styles');
-
-const pendingDetach = new nativeExports.ProcessWindow(7, { getHandle: () => 123 });
-pendingDetach.attachToHost();
-let releasedDetach = false;
-const detached = pendingDetach.detach(false).then(() => { releasedDetach = true; });
-await Promise.resolve(); assert.equal(releasedDetach, false);
-hooks.emit('mouseup'); await detached;
-assert.equal(nativeInstances.get(pendingDetach.id).owner, null); assert(forgottenWindows.includes(7));
-console.log('PASS native drag-out detach resolves only after mouse release and confirmed window recovery');
-
-await (async () => {
-  shellStyle = 0x40000;
-  const bossWindow = new nativeExports.ProcessWindow(4, { getHandle: () => 123, isMinimized: () => false, getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) });
-  bossWindow.attachToHost();
-  const beforeWrites = shellWrites, beforeShows = nativeInstances.get(bossWindow.id).showCalls || 0;
-  bossWindow.bringToTop = () => { throw Error('boss restore must not attach input queues'); };
-  const hide = bossWindow.setBossVisibility(false);
-  tickVisibility(); await hide;
-  assert.equal(nativeInstances.get(bossWindow.id).nativeVisible, false);
-  const show = bossWindow.setBossVisibility(true);
-  tickVisibility(); await show;
-  assert.equal(nativeInstances.get(bossWindow.id).nativeVisible, true);
-  assert.equal(shellWrites, beforeWrites);
-  assert.equal(nativeInstances.get(bossWindow.id).showCalls || 0, beforeShows);
-  assert.deepEqual(visibilityRequests.slice(-2), [[4, false], [4, true]]);
-  console.log('PASS boss hide and restore use asynchronous visibility without style changes or forced activation');
-  visibilityResponds = false;
-  const unresponsive = bossWindow.setBossVisibility(false);
-  for (let i = 0; i < 51; i++) tickVisibility();
-  await assert.rejects(unresponsive, /timed out/);
-  console.log('PASS unresponsive external window has a bounded visibility timeout');
-})().catch(error => { console.error(error); process.exitCode = 1; });
-
-visibilityResponds = true;
-const parent = { getHandle: () => 123, isMinimized: () => false,
-  getContentArea: () => ({ x: 20, y: 30, width: 400, height: 300 }) };
-const racing = new nativeExports.ProcessWindow(5, parent);
-racing.attachToHost();
-let finishCollection;
-collectGate = new Promise(resolve => { finishCollection = resolve; });
-const hiding = racing.setBossVisibility(false, true);
-await new Promise(setImmediate);
-const releasing = racing.releaseForExit();
-const staleHide = racing.setBossVisibility(false, true);
-finishCollection();
-await Promise.all([hiding, releasing, staleHide]);
-assert.deepEqual(workerTrace.filter(command => command.entry.id === 5).map(command => command.type), ['collect', 'release']);
-assert.equal(nativeInstances.get(racing.id).nativeVisible, true);
-collectGate = null;
-console.log('PASS complete per-window transactions prevent a late hide after release');
-const refreshing = new nativeExports.ProcessWindow(6, parent);
-refreshing.attachToHost();
-await refreshing.setBossVisibility(false, true);
-await refreshing.setBossVisibility(true);
-collectionRows = [{ id: 80, processId: 180, stamp: 'dialog', restoreVisible: true, auxiliary: true }];
-await refreshing.setBossVisibility(false, true);
-const request = workerTrace.filter(command => command.type === 'visibility' && command.entry.id === 6).pop();
-assert.equal(request.family.length, 1); assert.equal(request.family[0].id, 80);
-await refreshing.setBossVisibility(true);
-await refreshing.releaseForExit();
-console.log('PASS repeated group hiding refreshes dialogs created since the previous cycle');
-
-})().catch(error => { console.error(error); process.exitCode = 1; });
+  const addon={getWindowShellStyle:id=>instances.get(id).shell,getProcessStamp:()=> 'stamp',
+    getWindowOwner:id=>instances.get(id).owner,getWindowBounds:id=>instances.get(id).getBounds(),showHostedWindowAsync(){},
+    captureChildWindow(){throw Error('capture must run in the independent executor');},
+    isWindow:id=>instances.has(id)||surfaces.has(id),initWindow:id=>({processId:surfaces.has(id)?2000:instances.get(id).processId}),
+  };
+  const host={id:123,identity:{process_id:2000,stamp:'host'},async createSurface(entry,token,toolbar,sizing){
+    assert(sizing);const surface=9000+entry.id;surfaces.add(surface);return surface;
+  },async destroySurface(entry){trace.push({type:'destroy',entry});surfaces.delete(entry.embedding.surface);}};
+  const transport={async run(command){
+    trace.push(command);const target=instances.get(command.entry.id);
+    if(command.type==='capture-child') {
+      if(failCapture)throw Error('preflight rejected');
+      return{style:0x16cf0000,exStyle:target.shell,sizing:{fixed:false,width:384,height:261,minWidth:100,minHeight:100,maxWidth:0,maxHeight:0}};
+    }
+    if(command.type==='attach-child'){target.owner=command.entry.embedding.surface;target.visible=false;return true;}
+    if(command.type==='collect'){if(collectGate)await collectGate;return rows;}
+    if(command.type==='release'){target.owner=command.entry.owner;target.shell=command.entry.shellStyle;target.visible=true;return true;}
+    if(command.type==='activate'||command.type==='layout-child')return true;
+    if(command.type==='visibility'){if(!visibilityResponds)throw Error('Window visibility timed out');target.visible=command.visible;return{visible:command.visible};}
+    throw Error(command.type);
+  }};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/main/window-drivers/native.ts'),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText,{exports:driverExports,require(name){
+    if(name==='node-window-manager')return{Window:NativeWindow,addon};if(name==='crypto')return require('crypto');
+    if(name==='~/renderer/views/app/constants/design')return{TOOLBAR_HEIGHT:34};throw Error(name);
+  }});
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/main/process-window.ts'),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText,{exports:nativeExports,console,process:{platform:'win32'},require(name){
+    if(name==='./window-drivers/native')return driverExports;
+    if(name==='~/renderer/views/app/constants/design')return{TOOLBAR_HEIGHT:34};
+    if(name==='.')return{iohook:hooks,windowExecutor:transport,windowRecovery:{
+      track(entry){tracked.push(entry);},ensureReady:async()=>{},forget(id){forgotten.push(id);},log(){},
+    }};throw Error(name);
+  }});
+  function create(id){const parent={getHandle:()=>123,ensureNativeHost:async()=>host,isMinimized:()=>false};
+    const window=new nativeExports.ProcessWindow(id,parent);parent.selectedContainer={windows:[window]};return window;}
+  const settle=()=>new Promise(setImmediate);
+  let window=create(1);await window.detach(true);assert(instances.get(1).visible);assert.equal(instances.get(1).owner,0);
+  assert.equal(trace.length,0);console.log('PASS cancelling an unhosted candidate leaves its geometry, visibility and owner untouched');
+  await window.attachToHost();assert(window.isEmbedded);assert.equal(instances.get(1).owner,9001);
+  assert.deepEqual(trace.slice(0,2).map(item=>item.type),['capture-child','attach-child']);
+  assert(tracked.some(entry=>entry.id===1&&entry.embedding.sizing));
+  console.log('PASS every attachment uses a DPI-matched native child surface and captures sizing off the GUI thread');
+  window.show();await settle();assert(instances.get(1).visible);
+  window.parkForSwitch();await settle();assert(!instances.get(1).visible);
+  window.show();await settle();assert(instances.get(1).visible);
+  console.log('PASS normal switching uses real child visibility and never transparent parking or owner rewriting');
+  const released=window.detach(false);let finished=false;released.then(()=>{finished=true;});await settle();assert(!finished);
+  hooks.emit('mouseup');await released;assert(instances.get(1).visible);assert.equal(instances.get(1).owner,0);
+  const sequence=trace.filter(item=>item.entry.id===1).map(item=>item.type);
+  assert(sequence.indexOf('release')<sequence.indexOf('destroy'));assert(forgotten.includes(1));
+  console.log('PASS drag-out release waits for mouseup and detaches software before destroying its native surface');
+  failCapture=true;window=create(2);await assert.rejects(window.attachToHost(),/preflight/);await window.detach(true);
+  assert.equal(instances.get(2).owner,0);assert(instances.get(2).visible);assert(!surfaces.has(9002));
+  failCapture=false;console.log('PASS failed native preflight preserves the original software and never falls back to independent hosting');
+  window=create(3);await window.attachToHost();await window.setBossVisibility(false,true);assert(!instances.get(3).visible);
+  await window.setBossVisibility(true);assert(instances.get(3).visible);
+  visibilityResponds=false;await assert.rejects(window.setBossVisibility(false),/timed out/);visibilityResponds=true;
+  console.log('PASS boss visibility is asynchronous, preserves native ownership and reports execution timeouts');
+  const racing=create(4);await racing.attachToHost();let finish;
+  collectGate=new Promise(resolve=>{finish=resolve;});const hiding=racing.setBossVisibility(false,true);await settle();
+  const releasing=racing.releaseForExit(),late=racing.setBossVisibility(false,true);finish();await Promise.all([hiding,releasing,late]);collectGate=null;
+  const raced=trace.filter(item=>item.entry.id===4).map(item=>item.type),lastRelease=raced.indexOf('release');
+  assert(!raced.slice(lastRelease+1).includes('visibility'));assert(instances.get(4).visible);
+  console.log('PASS serialized child transactions prevent a late hide after native release');
+  rows=[{id:80,processId:180,stamp:'dialog',restoreVisible:true,auxiliary:true}];
+  await window.setBossVisibility(false,true);const request=trace.filter(item=>item.type==='visibility'&&item.entry.id===3).pop();
+  assert.equal(request.family[0].id,80);await window.setBossVisibility(true);await window.releaseForExit();
+  console.log('PASS repeated hiding refreshes newly created software dialogs before restoring or releasing');
+})().catch(error=>{console.error(error);process.exitCode=1;});

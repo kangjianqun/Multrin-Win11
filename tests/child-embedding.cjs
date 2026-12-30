@@ -41,8 +41,8 @@ function fixture() {
     forget() { calls.push('forget'); if (failForget) throw Error('disk busy'); }, log() {},
   };
   const { ProcessWindow } = load('src/main/process-window.ts', {
-    './window-drivers/legacy': { LegacyWindowDriver: class { constructor() { return driver; } } },
-    '.': { settings: { object: { childEmbedding: true } }, windowRecovery: journal, windowExecutor: {}, iohook: {} },
+    './window-drivers/native': { NativeWindowDriver: class { constructor() { return driver; } } },
+    '.': { windowRecovery: journal, windowExecutor: {}, iohook: {} },
     '~/renderer/views/app/constants/design': { TOOLBAR_HEIGHT: 34 },
   });
   const parent = { getHandle: () => 99, ensureNativeHost: async () => ({id:99}), isMinimized: () => false,
@@ -135,10 +135,11 @@ const settle = () => new Promise(setImmediate);
     fs.writeFileSync(path.join(dir, 'lib/windows.cc'), 'Napi::Object Init (Napi::Env env, Napi::Object exports) { return exports; }');
     const patch = require('../scripts/patch-window-shell'); patch(dir); patch(dir);
     const source = fs.readFileSync(path.join(dir, 'lib/windows.cc'), 'utf8');
-    for (const name of ['attachChildWindow', 'restoreChildWindow', 'createChildSurface', 'destroyChildSurface', 'focusChildWindow']) {
+    for (const name of ['attachChildWindow', 'restoreChildWindow', 'focusChildWindow', 'hostedFrameHit', 'scrollChildSurface']) {
       assert.equal(source.split(`exports.Set("${name}"`).length - 1, 1);
     }
     assert(fs.existsSync(path.join(dir, 'lib/multrin-window-child.inc')));
+    assert(!source.includes('exports.Set("createChildSurface"'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   console.log('PASS native embedding patch installs and upgrades idempotently with the child implementation included');
 })().catch(error => { console.error(error); process.exitCode = 1; });

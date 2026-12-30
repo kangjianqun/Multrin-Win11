@@ -1,6 +1,6 @@
 import { strict as assert } from 'assert';
 import { writeFileSync } from 'fs';
-import { BrowserWindow } from 'electron';
+import { app } from 'electron';
 import { ProcessWindow } from './process-window';
 import { emitRendererEvent } from './renderer-events';
 
@@ -70,17 +70,19 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
   let hostHides = 0;
   const hidden = () => { hostHides++; };
   host.on('hide', hidden);
-  const probes: any[] = [], attached: ProcessWindow[] = [], containers: any[] = [];
+  const addon: any = require('node-window-manager').addon;
+  const roots = JSON.parse(app.commandLine.getSwitchValue('verify-foreign-windows'));
+  assert(Array.isArray(roots) && roots.length === 2);
+  const attached: ProcessWindow[] = [], containers: any[] = [];
   try {
     for (let index = 0; index < 2; index++) {
-      const probe = new BrowserWindow({ show: true, title: `Window probe ${index}`, width: 420, height: 320 });
-      probes.push(probe);
-      const window = new ProcessWindow(Number(probe.getNativeWindowHandle().readBigUInt64LE(0)), host);
-      window.bringToTop = () => { throw new Error('attach/switch must not use legacy topmost activation'); };
+      const root: { id: number; processId: number } = roots[index];
+      assert.equal(addon.initWindow(root.id).processId, root.processId);
+      const window = new ProcessWindow(root.id, host);
       attached.push(window);
       const container = host.prepareContainer(window, true);
       containers.push(container); window.dragged = false;
-      host.attachNewContainer(container, window);
+      await host.attachNewContainer(container, window);
       await until(async () => host.selectedContainer === container, 'new probe did not become selected');
       assert(host.isVisible(), 'host disappeared while attaching');
       await checkToolbar();
@@ -114,7 +116,6 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
     }
   } finally {
     for (const window of attached) await window.releaseForExit();
-    for (const probe of probes) probe.destroy();
     host.removeListener('hide', hidden);
   }
   writeFileSync(resultFile, JSON.stringify({ ok: true, observations,

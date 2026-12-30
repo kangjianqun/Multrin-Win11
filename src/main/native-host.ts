@@ -5,7 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { existsSync, promises as fs } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import type { NativeImage } from 'electron';
-import type { RecoveryWindow, WindowBounds } from '../shared/window/protocol';
+import type { RecoveryWindow, WindowBounds, WindowSizing } from '../shared/window/protocol';
 
 export interface HostIdentity { id: string; process_id: number; stamp: string; }
 export interface HostState {
@@ -87,9 +87,9 @@ export class NativeHost extends EventEmitter {
       catch (error) { this.fail(error); }
     });
   }
-  public async createSurface(entry: RecoveryWindow, token: number, toolbar: number) {
+  public async createSurface(entry: RecoveryWindow, token: number, toolbar: number, sizing: WindowSizing) {
     await this.ready;
-    const result = await this.request({ type: 'create-surface', token, toolbar,
+    const result = await this.request({ type: 'create-surface', token, toolbar, sizing,
       root: { id: String(entry.id), process_id: entry.processId, stamp: entry.stamp } });
     return nativeHandle(result.surface);
   }

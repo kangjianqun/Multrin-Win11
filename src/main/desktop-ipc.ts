@@ -52,7 +52,6 @@ export function registerDesktopIpc(options: {
       case 'show-hidden-tabs': legacy(`show-hidden-tabs-${host.id}`); break;
       case 'set-attaching': legacy(`toggle-attaching-${host.id}`, command.value); break;
       case 'set-theme': legacy('save-settings', { settings: JSON.stringify({ dark: command.value }) }); break;
-      case 'set-child-embedding': await options.settings.setChildEmbedding(command.value); break;
       case 'hide-to-tray': await options.visibility().request(true); break;
       case 'get-title': return host.getTitle();
       case 'set-title': host.setTitle(command.value.trim()); break;

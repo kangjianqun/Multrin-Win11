@@ -26,15 +26,7 @@ export class Container {
   public rearrangeWindows() {
     const window = this.attached[0];
     if (!window || this.removing || window.dragged || window.resizing || this.appWindow.isMinimized()) return;
-    if (window.isEmbedded) { window.layoutEmbedded(); return; }
-    const area = this.appWindow.getContentArea();
-    const bounds = { x: area.x, y: area.y, width: Math.floor(area.width), height: Math.floor(area.height) };
-    const current = window.getBounds();
-    if (current.x !== bounds.x || current.y !== bounds.y ||
-        current.width !== bounds.width || current.height !== bounds.height) {
-      window.setBounds(bounds);
-      window.lastBounds = window.getBounds();
-    } else window.lastBounds = current;
+    if (window.isEmbedded) window.layoutEmbedded();
   }
 
   public removeWindow(id: number, mouseup = true): void | Promise<void> {
@@ -58,30 +50,18 @@ export class Container {
     } catch (error) { failed(error); }
   }
 
-  public dragWindow(window: ProcessWindow, { x, y, type }: any) {
-    const win = this.attached[0];
-    if (!win || this.removing || win.id !== window.id || win.resizing) return;
-    win.dragged = true;
-    const area = this.appWindow.getContentArea();
-    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) {
-      this.removeWindow(win.id, type === 'mouseup');
-    }
-  }
-
-  public resizeWindow(window: ProcessWindow, resizeWinCb: () => void) {
-    const win = this.attached[0];
-    if (!win || this.removing || win.id !== window.id) return;
-    win.dragged = false;
-    win.resizing = true;
-    const bounds = win.getBounds();
-    if (bounds.width !== win.lastBounds.width || bounds.height !== win.lastBounds.height) resizeWinCb();
-  }
-
   public showWindows() {
     if (this.removing) return;
-    // Arrange while still parked/hidden so no intermediate size is exposed.
+    // Arrange while still hidden so no intermediate size is exposed.
     this.rearrangeWindows();
     for (const window of this.attached) window.show();
+  }
+
+  public dragWindow(window: ProcessWindow, { x, y, type }: any) {
+    const win=this.attached[0];
+    if(!win||this.removing||win.id!==window.id)return;
+    const area=this.appWindow.getContentArea();
+    if(x<area.x||x>area.x+area.width||y<area.y||y>area.y+area.height)this.removeWindow(win.id,type==='mouseup');
   }
 
   public hideWindows(mode: 'switch' | 'full' = 'full') {

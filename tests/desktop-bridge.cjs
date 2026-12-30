@@ -70,8 +70,7 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   assert.equal(calls.at(-1)[0],main); assert.equal(calls.at(-1)[1],'tab-menu-action');
   await request({action:'window',operation:'minimize'},menu); assert(calls.includes('minimize'));
   await request({action:'hide-to-tray'}); assert(calls.includes('hide'));
-  settings.setChildEmbedding=async value=>{settings.object.childEmbedding=value;};
-  await request({action:'set-child-embedding',value:true},menu); assert.equal(settings.object.childEmbedding,true);
+  await assert.rejects(request({action:'set-child-embedding',value:false},menu));
   stop(); assert.equal(handler,null);
   console.log('PASS native menus and window controls target their host and dispose the IPC handler');
 

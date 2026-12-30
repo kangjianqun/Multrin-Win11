@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, screen } from 'electron';
 import { strict as assert } from 'node:assert';
 import { writeFileSync } from 'node:fs';
 import { ProcessWindow } from './process-window';
@@ -15,7 +15,6 @@ async function until(check: () => boolean, description: string) {
 export async function verifyIsolatedHost(host: any, controller: any, resultFile: string) {
   const addon: any = require('node-window-manager').addon;
   if (!settings.isLoaded) await new Promise(resolve => settings.once('load', resolve));
-  await settings.setChildEmbedding(true);
   const roots = JSON.parse(app.commandLine.getSwitchValue('verify-foreign-windows'));
   assert(Array.isArray(roots) && roots.length === 2);
   const viewHandle = host.getHandle(), windows: ProcessWindow[] = [], containers: any[] = [];
@@ -40,6 +39,19 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     assert.equal(addon.inspectChildWindow(window.id).dpiMode, expected);
     assert.equal(addon.inspectChildWindow(entry.embedding.surface).dpiMode, expected);
   }
+  const verifyFrame = () => {
+    const {bounds,contentBounds}=host.isolatedHost.state;
+    assert.equal(contentBounds.y,bounds.y,'a native title bar appeared above the tab toolbar');
+    const view=addon.inspectChildWindow(viewHandle);
+    assert.equal(view.clientY,view.y,'the Electron child view gained a second native title bar');
+    if(!host.isMaximized()) {
+      const x=Math.floor(bounds.x+bounds.width/2),y=Math.floor(bounds.y+1);
+      assert.equal(addon.hostedFrameHit(host.getHandle(),x,y),12,'top edge must resize the native host');
+      assert.equal(addon.hostedFrameHit(viewHandle,x,y),12,'UI must forward top-edge resizing to the native host');
+      assert.equal(addon.hostedFrameHit(host.getHandle(),bounds.x+1,Math.floor(bounds.y+bounds.height/2)),10);
+      assert.equal(addon.hostedFrameHit(host.getHandle(),Math.floor(bounds.x+bounds.width/2),bounds.y+bounds.height-1),15);
+    }
+  };
   const verifyLayout = async () => until(() => {
     const { contentBounds: area, dpi } = host.isolatedHost.state;
     const view = addon.inspectChildWindow(viewHandle), top = Math.floor(34*dpi/96);
@@ -47,17 +59,54 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     return windows.every(window => {
       const entry = (window as any).entry;
       const surface = addon.inspectChildWindow(entry.embedding.surface), child = addon.inspectChildWindow(window.id);
+      const sizing=entry.embedding.sizing;
+      const width=sizing.fixed?sizing.width:Math.max(sizing.minWidth,Math.min(surface.logicalClientWidth-(sizing.frameWidth||0),sizing.maxWidth||Infinity));
+      const height=sizing.fixed?sizing.height:Math.max(sizing.minHeight,Math.min(surface.logicalClientHeight-(sizing.frameHeight||0),sizing.maxHeight||Infinity));
+      const outerWidth=width+(sizing.frameWidth||0),outerHeight=height+(sizing.frameHeight||0);
+      const x=Math.max(0,Math.floor((surface.logicalClientWidth-outerWidth)/2));
+      const y=Math.max(0,Math.floor((surface.logicalClientHeight-outerHeight)/2));
+      const scale=child.width/child.logicalWidth;
       return surface.x === area.x && surface.y === area.y+top && surface.width === area.width &&
-        surface.height === area.height-top && child.x === surface.x && child.y === surface.y &&
-        child.width === surface.width && child.height === surface.height;
+        surface.height === area.height-top && child.logicalWidth===outerWidth && child.logicalHeight===outerHeight &&
+        Math.abs(child.x-(surface.clientX+x*scale))<=2 && Math.abs(child.y-(surface.clientY+y*scale))<=2;
     });
-  }, 'native view or software geometry did not match the host client area');
+  }, 'software geometry violated its original client-size limits or viewport layout');
+  for(const window of windows) {
+    const entry=(window as any).entry,sizing=entry.embedding.sizing;
+    const root: any=roots.find((item:any)=>item.id===window.id);
+    if(root.sizingMode==='fixed') {
+      assert(sizing.fixed);assert.equal(sizing.width,root.originalClient.logicalClientWidth);assert.equal(sizing.height,root.originalClient.logicalClientHeight);
+    }
+    if(root.sizingMode==='bounded') {
+      assert.equal(sizing.minWidth,360);assert.equal(sizing.minHeight,260);
+      assert.equal(sizing.maxWidth,680);assert.equal(sizing.maxHeight,460);
+    }
+  }
   host.setBounds({ x:120, y:140, width:950, height:720 });
   await until(() => Math.abs(host.getBounds().width-950)<=1 && Math.abs(host.getBounds().height-720)<=1,
     'native host did not apply the requested size');
-  await verifyLayout();
-  await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();
-  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();
+  await verifyLayout();verifyFrame();
+  await host.isolatedHost.control('maximize'); assert(host.isMaximized()); await verifyLayout();verifyFrame();
+  const work=screen.getDisplayMatching(host.getBounds()).workArea,maximized=host.getBounds();
+  assert(Math.abs(maximized.x-work.x)<=1&&Math.abs(maximized.y-work.y)<=1&&Math.abs(maximized.width-work.width)<=1&&Math.abs(maximized.height-work.height)<=1,'maximized host must fit the work area');
+  await host.isolatedHost.control('unmaximize'); assert(!host.isMaximized()); await verifyLayout();verifyFrame();
+  if(roots.some((root:any)=>root.sizingMode==='fixed'||root.sizingMode==='bounded')) {
+    host.setBounds({x:120,y:140,width:300,height:200});
+    await until(()=>Math.abs(host.getBounds().width-300)<=1,'small host size was not applied');await verifyLayout();verifyFrame();
+    for(const window of windows) {
+      const entry=(window as any).entry,surface=entry.embedding.surface;
+      await until(()=>{const style=addon.inspectChildWindow(surface).style;return !!(style&0x00100000)&&!!(style&0x00200000);},'both viewport scrollbars must appear');
+      assert(addon.scrollChildSurface(surface,entry.embedding.token,true,true));
+      assert(addon.scrollChildSurface(surface,entry.embedding.token,false,true));
+      await until(()=>{const child=addon.inspectChildWindow(window.id),area=addon.inspectChildWindow(surface);return child.x<area.clientX&&child.y<area.clientY;},'native scrollbar did not reveal the overflowing software');
+      assert(addon.scrollChildSurface(surface,entry.embedding.token,true,false));
+      assert(addon.scrollChildSurface(surface,entry.embedding.token,false,false));
+    }
+    await verifyLayout();host.setBounds({x:120,y:140,width:950,height:720});
+    await until(()=>Math.abs(host.getBounds().width-950)<=1,'large host size was not restored');await verifyLayout();
+    for(const window of windows)await until(()=>!(addon.inspectChildWindow((window as any).entry.embedding.surface).style&0x00300000),'obsolete scrollbars did not disappear');
+    console.log('[verify] fixed and bounded clients preserved their limits, centered and scrolled without stretching');
+  }
   for (let index=0; index<6; index++) {
     const selected = index%2; host.selectContainer(containers[selected]);
     await until(() => windows[selected].isVisible() && !windows[1-selected].isVisible(), 'isolated switching visibility diverged');

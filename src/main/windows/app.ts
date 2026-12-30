@@ -359,7 +359,7 @@ export class AppWindow extends DesktopWindow {
   public ensureNativeHost(): Promise<NativeHost> {
     if (this.isolatedHost) return Promise.resolve(this.isolatedHost);
     if (this.nativeHostStarting) return this.nativeHostStarting;
-    if (this.containers.length) return Promise.reject(new Error('请先移出原有兼容模式标签，再拖入以启用独立嵌入'));
+    if (this.containers.length) return Promise.reject(new Error('原生承载尚未就绪，请先释放现有标签'));
     if (this.isDestroyed() || this.isClosing) return Promise.reject(new Error('主窗口正在关闭'));
     const addon: any = require('node-window-manager').addon;
     if (typeof addon.attachHostView !== 'function') return Promise.reject(new Error('独立承载界面支持缺失，请重建原生模块'));
@@ -519,14 +519,9 @@ export class AppWindow extends DesktopWindow {
       this.draggedWindow &&
       !this.isFocused()
     ) {
-      const hosted = this.findHostedContainer(this.draggedWindow.id);
-      if (hosted && hosted !== this.selectedContainer) {
-        this.cancelPendingAttachment();
-        return;
-      }
+      if (this.findHostedContainer(this.draggedWindow.id)) { this.cancelPendingAttachment(); return; }
       if (this.draggedWindow.getTitle() === app.name) return;
       const winBounds = this.draggedWindow.getBounds();
-      const { lastBounds } = this.draggedWindow;
       const contentBounds = this.getContentArea();
       const scaleFactor = this.draggedWindow.getMonitor().getScaleFactor();
 
@@ -549,38 +544,6 @@ export class AppWindow extends DesktopWindow {
         );
 
       if (!windowAttached && !this.attachingEnabled) return;
-
-      if (this.selectedContainer) {
-        if (
-          windowAttached &&
-          (winBounds.width !== lastBounds.width ||
-            winBounds.height !== lastBounds.height)
-        ) {
-          this.selectedContainer.resizeWindow(this.draggedWindow, () => {
-            this.isUpdatingContentBounds = true;
-
-            const cBounds = this.getContentBounds();
-
-            this.setContentBounds({
-              width: cBounds.width + (winBounds.width - lastBounds.width),
-              height: cBounds.height + (winBounds.height - lastBounds.height),
-              x: cBounds.x + winBounds.x - lastBounds.x,
-              y: cBounds.y + winBounds.y - lastBounds.y,
-            } as any);
-
-            this.draggedWindow.lastBounds = winBounds;
-          });
-        } else if (
-          windowAttached &&
-          !this.draggedWindow.resizing &&
-          (winBounds.x !== lastBounds.x || winBounds.y !== lastBounds.y) &&
-          winBounds.width === lastBounds.width &&
-          winBounds.height === lastBounds.height &&
-          realY - winBounds.y <= 42
-        ) {
-          this.selectedContainer.dragWindow(this.draggedWindow, e);
-        }
-      }
 
       if (containsPoint(contentBounds, e) && !this.draggedWindow.resizing) {
         if (

@@ -18,6 +18,8 @@
 
 ## 本轮代码与构建
 
+**1.3.1-win11.17 构建中**：修复重复标题栏与子软件尺寸限制；只保留真实子窗口嵌入，移除模式开关，开启“允许拖入窗口”即可接入。全部检查通过后更新下载地址。
+
 **1.3.1-win11.16 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。包含不同 DPI 软件无法接入的修复；每个标签容器匹配目标软件原有 DPI 模式，不修改软件的 DPI 设置。打包前后两组混合 DPI 的嵌入、切换、显隐、正常退出和界面终止恢复检查均通过。详见 [混合 DPI 说明](CHILD-EMBEDDING.md)。
 
 **上一版 1.3.1-win11.15**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。解压后运行 Multrin.exe。包含工具栏白条／图标修复和 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。实验模式默认关闭，先开启实验开关，再开启允许拖入；切回兼容模式需关闭实验开关并重启。

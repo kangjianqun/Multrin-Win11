@@ -10,7 +10,8 @@ const packaged = process.argv.includes('--packaged');
 const project = path.resolve(__dirname, '..');
 const executable = packaged ? path.join(project, 'dist/win-unpacked/Multrin.exe') : process.execPath;
 const entryArguments = packaged ? [] : [project];
-const dpiPair = process.argv.find(value => value.startsWith('--dpi-pair='))?.slice('--dpi-pair='.length).split(',');
+const sizingPair=process.argv.find(value=>value.startsWith('--sizing-pair='))?.slice('--sizing-pair='.length).split(',');
+const dpiPair = process.argv.find(value => value.startsWith('--dpi-pair='))?.slice('--dpi-pair='.length).split(',') || (sizingPair?['unaware','per-monitor-v2']:undefined);
 const nativeProbe = path.join(project, 'native/window-host/target/release/multrin-dpi-probe.exe');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multrin-isolated-host-'));
 const resultFile = path.join(directory,'result.json');
@@ -23,6 +24,7 @@ const ended = child => child.exitCode !== null || child.signalCode !== null;
 app.whenReady().then(async()=>{
   let code=0;
   try {
+    if (sizingPair) assert(sizingPair.length===2&&sizingPair.every(mode=>['fixed','bounded','free'].includes(mode)));
     if (dpiPair) {
       assert.equal(dpiPair.length, 2);
       assert(dpiPair.every(mode => ['unaware', 'system', 'per-monitor', 'per-monitor-v2', 'unaware-gdi'].includes(mode)));
@@ -36,7 +38,7 @@ app.whenReady().then(async()=>{
     }
     const roots=[];
     for(let index=0;index<2;index++) {
-      const child=dpiPair ? spawn(nativeProbe,[dpiPair[index]],{env:environment,stdio:['pipe','pipe','inherit'],windowsHide:true}) :
+      const child=dpiPair ? spawn(nativeProbe,[dpiPair[index],sizingPair?.[index]||'free'],{env:environment,stdio:['pipe','pipe','inherit'],windowsHide:true}) :
         spawn(process.execPath,[path.join(__dirname,'test-child-embedding.cjs'),'--foreign',`--probe-profile=${path.join(directory,`profile-${index}`)}`],
           {env:environment,stdio:['ignore','ignore','inherit','ipc'],windowsHide:true});
       if (dpiPair) {
@@ -54,7 +56,7 @@ app.whenReady().then(async()=>{
       const originalDpi=addon.inspectChildWindow(info.handle).dpiMode;
       if (dpiPair) assert.equal(originalDpi,dpiPair[index]);
       roots.push({id:info.handle,processId:info.processId,stamp:addon.getProcessStamp(info.processId),
-        originalDpi,sentinel:info.sentinel,processAwareness:info.processAwareness});
+        originalDpi,sizingMode:sizingPair?.[index]||'free',originalClient:addon.inspectChildWindow(info.handle),sentinel:info.sentinel,processAwareness:info.processAwareness});
     }
     for(const normalClose of [false,true]) {
     fs.rmSync(resultFile,{force:true});
@@ -110,6 +112,7 @@ app.whenReady().then(async()=>{
     console.log(normalClose?'NORMAL EXIT: software detached and native surfaces destroyed before UI and host shutdown':
       'ACTUAL ELECTRON TERMINATION: both original software HWNDs and a newly owned dialog survived; ownership and visibility restored before native host exit');
     }
+    if(sizingPair)console.log(`Sizing and native scrollbars passed ${sizingPair.join(' + ')} with one title bar`);
     if(dpiPair)console.log(`Mixed DPI hosting passed ${dpiPair.join(' + ')} without resetting software or unmanaged windows`);
   } catch(error) { code=1;console.error(error); }
   finally {

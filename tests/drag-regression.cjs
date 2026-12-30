@@ -212,15 +212,12 @@ test('all split edges reject foreign windows without resizing the current app', 
     assert.deepEqual(first.getBounds(), bounds);
   }
 });
-test('single-window tabs retain resize and detach behavior', () => {
+test('single-window tabs delegate layout to their native viewport and retain detach behavior', () => {
   const f = fixture(true), win = new f.ProcessWindow(10);
   const tab = new f.Container(f.app, win, false);
   f.app.containers = [tab]; f.app.selectedContainer = tab;
-  let resized = false;
-  win.setBounds({ width: win.lastBounds.width + 50 });
-  tab.resizeWindow(win, () => { resized = true; });
-  assert(resized);
-  win.resizing = false;
+  let layouts = 0;win.isEmbedded=true;win.layoutEmbedded=()=>layouts++;
+  tab.rearrangeWindows();assert.equal(layouts,1);
   tab.dragWindow(win, { x: -100, y: 100, type: 'mouseup' });
   assert.equal(tab.windows.length, 0);
   assert.equal(f.app.containers.length, 0);
@@ -407,22 +404,18 @@ test('restoring the host re-hides noncurrent tabs and ignores activation during 
   assert.equal(f.sent.filter(x => x[0] === 'select-tab').length, 0);
   assert.equal(f.app.isSwitchingContainer, false);
 });
-test('ordinary switching uses parking while full hiding remains native', () => {
+test('ordinary switching and full hiding use their native child paths', () => {
   const f = fixture(true), win = new f.ProcessWindow(10);
   const tab = new f.Container(f.app, win, false); let parks = 0, hides = 0;
   win.parkForSwitch = () => parks++; win.hide = () => hides++;
   tab.hideWindows('switch'); assert.equal(parks, 1); assert.equal(hides, 0);
   tab.hideWindows(); assert.equal(hides, 1); assert.equal(parks, 1);
 });
-test('prepare geometry before show and skip resize if bounds already match', () => {
+test('prepare native viewport layout before revealing a selected child', () => {
   const f = fixture(true), win = new f.ProcessWindow(10);
   const tab = new f.Container(f.app, win, true), calls = [];
-  win.dragged = false;
-  const setBounds = win.setBounds.bind(win);
-  win.setBounds = bounds => { calls.push('resize'); setBounds(bounds); };
-  win.show = () => calls.push('show');
-  tab.showWindows(); assert.deepEqual(calls, ['resize', 'show']);
-  calls.length = 0; tab.showWindows(); assert.deepEqual(calls, ['show']);
+  win.dragged = false;win.isEmbedded=true;win.layoutEmbedded=()=>calls.push('layout');win.show=()=>calls.push('show');
+  tab.showWindows();assert.deepEqual(calls,['layout','show']);
 });
 test('background hosted window is never captured as an external window after boss restore', async () => {
   const f = fixture(true);

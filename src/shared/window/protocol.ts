@@ -13,6 +13,13 @@ export interface WindowIdentity {
   processId: number;
   stamp?: string;
 }
+export interface WindowSizing {
+  fixed: boolean;
+  width: number; height: number;
+  minWidth: number; minHeight: number;
+  maxWidth: number; maxHeight: number;
+  frameWidth?: number; frameHeight?: number;
+}
 
 export interface RecoveryWindow extends WindowIdentity {
   owner: number;
@@ -31,6 +38,7 @@ export interface RecoveryWindow extends WindowIdentity {
     style: number;
     exStyle: number;
     focus?: number;
+    sizing?: WindowSizing;
     isolated?: boolean;
     hostProcessId?: number;
     hostStamp?: string;
@@ -38,6 +46,7 @@ export interface RecoveryWindow extends WindowIdentity {
 }
 
 export type WindowCommand =
+  | { type: 'capture-child'; entry: RecoveryWindow }
   | { type: 'attach-child' | 'layout-child'; entry: RecoveryWindow }
   | { type: 'collect'; entry: WindowIdentity & { host?: number } }
   | { type: 'activate'; entry: WindowIdentity; family?: RecoveryWindow[] }

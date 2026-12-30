@@ -14,6 +14,8 @@ module.exports = function patchWindowShell(directory) {
     exports.Set("setWindowShellStyle", Napi::Function::New(env, multrinSetWindowShellStyle));`);
     fs.writeFileSync(file, source);
   }
+  // Retire the unsafe Electron-owned surface API when upgrading a checkout.
+  source=source.replace(/^\s*exports\.Set\("(?:createChildSurface|positionChildSurface|destroyChildSurface)",[^\n]*\n/gm,'');
   // Also upgrade an already patched checkout; npm run rebuild may be repeated.
   if (!source.includes('exports.Set("showHostedWindowAsync"')) {
     const init = /Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/;
@@ -30,13 +32,13 @@ module.exports = function patchWindowShell(directory) {
   for (const [name, fn] of Object.entries({ getProcessStamp: 'multrinProcessStamp',
     positionHostedWindow: 'multrinPositionWindow', activateHostedWindow: 'multrinActivateWindow',
     allowHostedForeground: 'multrinAllowForeground',
-    captureChildWindow: 'multrinCaptureChild', createChildSurface: 'multrinCreateSurface',
-    positionChildSurface: 'multrinPositionSurface', destroyChildSurface: 'multrinDestroySurface',
+    captureChildWindow: 'multrinCaptureChild',
     getChildWindowToken: 'multrinChildToken', attachChildWindow: 'multrinAttachChild',
     layoutChildWindow: 'multrinLayoutChild', restoreChildWindow: 'multrinRestoreChild',
     focusChildWindow: 'multrinFocusChild', inspectChildWindow: 'multrinInspectChild',
     attachHostView: 'multrinAttachHostView', sealChildSurface: 'multrinSealSurface',
-    isChildSurfaceSealed: 'multrinSurfaceSealed', finishChildRelease: 'multrinFinishChildRelease' })) {
+    isChildSurfaceSealed: 'multrinSurfaceSealed', finishChildRelease: 'multrinFinishChildRelease',
+    hostedFrameHit: 'multrinHostedFrameHit', scrollChildSurface: 'multrinScrollSurface' })) {
     if (!source.includes(`exports.Set("${name}"`)) {
       source = source.replace(/Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/,
         match => `${match}\n    exports.Set("${name}", Napi::Function::New(env, ${fn}));`);

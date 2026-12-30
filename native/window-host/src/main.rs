@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::sync::{mpsc::{sync_channel, Receiver, SyncSender}, OnceLock};
+mod layout;
+use layout::Sizing;
 
 const VERSION: u8 = 1;
 #[derive(Clone, Deserialize, Serialize)]
@@ -20,7 +22,7 @@ struct Request { version: u8, session: String, seq: u64, #[serde(flatten)] comma
 enum Command {
     Hello { parent: Identity, recovery: Recovery, bounds: Bounds, token: u32, title: String, icon: String },
     View { identity: Identity },
-    CreateSurface { token: u32, root: Identity, toolbar: u32 },
+    CreateSurface { token: u32, root: Identity, toolbar: u32, sizing: Sizing },
     DestroySurface { surface: String, token: u32 },
     Bounds { bounds: Bounds },
     Title { title: String }, Icon { path: String },

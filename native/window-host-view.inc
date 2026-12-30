@@ -2,16 +2,49 @@
 // are never replaced. The independent native host remains the top-level root.
 static const wchar_t* multrinViewParent = L"Multrin.View.Parent.v1";
 static const wchar_t* multrinViewProc = L"Multrin.View.Proc.v1";
+static LRESULT multrinFrameHit(HWND window,LPARAM point) {
+    if(IsZoomed(window))return HTCLIENT;
+    RECT rect{};GetWindowRect(window,&rect);
+    using Dpi=UINT(WINAPI*)(HWND);using Metric=int(WINAPI*)(int,UINT);auto user=GetModuleHandleW(L"user32.dll");
+    auto dpi=reinterpret_cast<Dpi>(GetProcAddress(user,"GetDpiForWindow"));
+    auto metric=reinterpret_cast<Metric>(GetProcAddress(user,"GetSystemMetricsForDpi"));
+    auto sm=[&](int index){return metric&&dpi?metric(index,dpi(window)):GetSystemMetrics(index);};
+    const int bx=sm(SM_CXSIZEFRAME)+sm(SM_CXPADDEDBORDER),by=sm(SM_CYSIZEFRAME)+sm(SM_CXPADDEDBORDER);
+    const int x=static_cast<short>(LOWORD(point)),y=static_cast<short>(HIWORD(point));
+    const bool left=x<rect.left+bx,right=x>=rect.right-bx,top=y<rect.top+by,bottom=y>=rect.bottom-by;
+    if(top)return left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP;
+    if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
+    return left?HTLEFT:right?HTRIGHT:HTCLIENT;
+}
 static LRESULT CALLBACK multrinViewWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto original = reinterpret_cast<WNDPROC>(GetPropW(window, multrinViewProc));
     HWND parent = reinterpret_cast<HWND>(GetPropW(window, multrinViewParent));
-    if ((message == WM_NCLBUTTONDOWN || message == WM_NCLBUTTONDBLCLK) && wparam == HTCAPTION && IsWindow(parent)) {
-        PostMessageW(parent, message, wparam, lparam); return 0;
+    if(message==WM_NCCALCSIZE)return 0;
+    if(message==WM_NCHITTEST && IsWindow(parent)) {
+        const auto hit=multrinFrameHit(parent,lparam);if(hit>=HTLEFT&&hit<=HTBOTTOMRIGHT)return hit;
+    }
+    if ((message == WM_NCLBUTTONDOWN || message == WM_NCLBUTTONDBLCLK) &&
+        (wparam == HTCAPTION || (wparam>=HTLEFT && wparam<=HTBOTTOMRIGHT)) && IsWindow(parent)) {
+        ReleaseCapture();PostMessageW(parent, message, wparam, lparam); return 0;
     }
     if (message == WM_NCDESTROY) {
         RemovePropW(window, multrinViewParent); RemovePropW(window, multrinViewProc);
     }
     return original ? CallWindowProcW(original, window, message, wparam, lparam) : DefWindowProcW(window, message, wparam, lparam);
+}
+
+Napi::Number multrinHostedFrameHit(const Napi::CallbackInfo& info) {
+    HWND window=multrinHwnd(info[0]);
+    if(!GetPropW(window,L"Multrin.Host.Session.v1")&&!GetPropW(window,multrinViewParent))return Napi::Number::New(info.Env(),0);
+    const auto point=MAKELPARAM(info[1].As<Napi::Number>().Int32Value(),info[2].As<Napi::Number>().Int32Value());DWORD_PTR result=0;
+    if(!SendMessageTimeoutW(window,WM_NCHITTEST,0,point,SMTO_ABORTIFHUNG|SMTO_BLOCK,200,&result))return Napi::Number::New(info.Env(),0);
+    return Napi::Number::New(info.Env(),static_cast<INT_PTR>(result));
+}
+Napi::Boolean multrinScrollSurface(const Napi::CallbackInfo& info) {
+    HWND surface=multrinHwnd(info[0]);auto token=info[1].As<Napi::Number>().Uint32Value();
+    if(!multrinSurface(surface,token))return Napi::Boolean::New(info.Env(),false);
+    return Napi::Boolean::New(info.Env(),PostMessageW(surface,info[2].ToBoolean().Value()?WM_HSCROLL:WM_VSCROLL,
+        info[3].ToBoolean().Value()?SB_BOTTOM:SB_TOP,0)!=FALSE);
 }
 Napi::Boolean multrinAttachHostView(const Napi::CallbackInfo& info) {
     HWND view = multrinHwnd(info[0]), host = multrinHwnd(info[1]);

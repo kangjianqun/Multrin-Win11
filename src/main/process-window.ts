@@ -1,37 +1,27 @@
-import { LegacyWindowDriver } from './window-drivers/legacy';
+import { NativeWindowDriver } from './window-drivers/native';
 import type { WindowDriver } from './window-drivers/driver';
 import { RecoveryWindow } from '../shared/window/protocol';
 import { AppWindow } from './windows/app';
-import { iohook, windowRecovery, windowExecutor, settings } from '.';
+import { iohook, windowRecovery, windowExecutor } from '.';
 import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
-
-const HOSTED_SHELL_STYLE = 0x80; // WS_EX_TOOLWINDOW, without WS_EX_APPWINDOW
 
 export class ProcessWindow {
   private readonly driver: WindowDriver;
-  public resizable = false;
-  public maximizable = false;
-  public minimizable = false;
 
   public lastTitle: string;
 
-  public opacity: number;
 
   public lastBounds: any;
-  public initialBounds: any;
 
   public parentWindow: AppWindow;
 
   public dragged = false;
   public resizing = false;
 
-  private initialShellStyle: number;
-  private initialOwner = 0;
   private hosted = false;
   private entry: RecoveryWindow;
   private family: RecoveryWindow[] = [];
   private bossManaged = false;
-  private parked = false;
   private visibilitySequence = 0;
   private operationTail: Promise<any> = Promise.resolve();
   private releasing = false;
@@ -50,10 +40,9 @@ export class ProcessWindow {
   }
 
   public constructor(handle: any, appWindow: AppWindow) {
-    this.driver = new LegacyWindowDriver(handle, windowExecutor);
+    this.driver = new NativeWindowDriver(handle, windowExecutor);
 
     this.lastBounds = this.getBounds();
-    this.initialBounds = this.getBounds();
 
     this.parentWindow = appWindow;
   }
@@ -65,28 +54,16 @@ export class ProcessWindow {
   public getMonitor() { return this.driver.getMonitor(); }
   public isWindow() { return this.driver.isWindow(); }
   public isVisible() { return this.driver.isVisible(); }
-  public setBounds(bounds: any) { return this.driver.setBounds(bounds); }
-  public setOwner(owner: number) { return this.driver.setOwner(owner); }
-  public setOpacity(opacity: number) { return this.driver.setOpacity(opacity); }
-  public toggleTransparency(enabled: boolean) { return this.driver.toggleTransparency(enabled); }
-  public bringToTop() { return this.driver.bringToTop(); }
 
   public attachToHost(): void | Promise<void> {
     if (process.platform !== 'win32') return;
     if (this.hosted) return;
+    if (this.processId === process.pid) throw new Error('不能将 Multrin 自身的窗口作为软件标签接入');
     this.attachmentAttempted = true;
     // Persist recovery information BEFORE changing or hiding an external app.
     this.entry = this.driver.captureRegistration(this.parentWindow.getHandle());
-    this.initialShellStyle = this.entry.shellStyle;
-    this.initialOwner = this.entry.owner;
     if (!this.entry.stamp) throw new Error('Cannot identify window process');
-    if (settings?.object.childEmbedding || this.parentWindow.isolatedHost) return this.attachEmbedded();
-    windowRecovery.track(this.entry);
-    this.hosted = true;
-    // The taskbar style refresh may hide/show the incoming window. Finish it
-    // BEFORE assigning Multrin as owner, so it cannot disturb the host group.
-    this.driver.setShellStyle(HOSTED_SHELL_STYLE);
-    this.setOwner(this.parentWindow.getHandle());
+    return this.attachEmbedded();
   }
 
   private attachEmbedded() {
@@ -129,24 +106,6 @@ export class ProcessWindow {
       if ((this.hosted || this.released) && this.entry) {
         return this.releaseForExit();
       }
-      if (!this.isWindow()) return Promise.resolve();
-      // Do not depend on the host still existing when a delayed drag ends.
-      if (process.platform === 'win32') {
-        this.driver.hide();
-        this.setOwner(this.initialOwner || null);
-        if (this.hosted) {
-          this.hosted = false;
-          try { this.driver.setShellStyle(this.initialShellStyle); }
-          catch (error) { console.error('Cannot restore taskbar style:', error); }
-        }
-      }
-      this.setBounds({ width: this.initialBounds.width, height: this.initialBounds.height });
-      this.show();
-      if (process.platform === 'win32') {
-        // Supersede any queued boss-hide request when detaching during a transition.
-        this.driver.showAsync(true);
-      }
-      windowRecovery.forget(this.id);
       return Promise.resolve();
     };
 
@@ -177,35 +136,12 @@ export class ProcessWindow {
       }).catch(error => windowRecovery.log(`tab restore failed: ${error.message}`));
       return;
     }
-    if (this.parked || !this.hosted) {
-      this.setOpacity(1);
-      this.toggleTransparency(false);
-    }
-    // A normally parked tab is still a visible native window. Reusing it
-    // avoids the native show/restore transition on every tab switch.
-    if (!this.driver.isVisible()) this.driver.show();
-    if (this.hosted && this.entry) {
-      const sequence = ++this.visibilitySequence;
-      this.activateForRestore(() => sequence === this.visibilitySequence && !this.releasing && !this.released &&
-        !this.parentWindow.isClosing && !this.parentWindow.isBossHidden &&
-        !!this.parentWindow.selectedContainer && this.parentWindow.selectedContainer.windows.includes(this))
-        .catch(error => windowRecovery.log(`tab activation failed: ${error.message}`));
-    } else this.bringToTop();
-    this.parked = false;
   }
 
   public parkForSwitch() {
-    if (!this.isWindow() || this.releasing || this.released) return;
+    if (!this.hosted || !this.isWindow() || this.releasing || this.released) return;
     ++this.visibilitySequence;
-    if (this.bossManaged) {
-      this.setBossVisibility(false, this.isEmbedded).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
-      return;
-    }
-    // Only ordinary tab switching uses transparent parking. Ownership stays
-    // with the visible host; boss-key and explicit hiding use native hide().
-    this.toggleTransparency(true);
-    this.setOpacity(0);
-    this.parked = true;
+    this.setBossVisibility(false, true).catch(error => windowRecovery.log(`tab hide failed: ${error.message}`));
   }
 
   public hide() {
@@ -217,7 +153,7 @@ export class ProcessWindow {
     }
     // Alpha=0 leaves WS_VISIBLE set: it is not a real window hide.
     // Preserve ownership so restoring the host cannot detach this app.
-    this.driver.hide();
+    return;
   }
 
   public setBossVisibility(visible: boolean, refreshFamily = false): Promise<void> {
@@ -225,10 +161,7 @@ export class ProcessWindow {
   }
 
   private async changeVisibility(visible: boolean, refreshFamily: boolean): Promise<void> {
-    if (process.platform !== 'win32') {
-      if (visible) this.show(); else this.hide();
-      return Promise.resolve();
-    }
+    if (process.platform !== 'win32') return;
     if (!this.entry || !this.isWindow() || this.releasing || this.released) return;
     if (!visible && (!this.bossManaged || refreshFamily)) {
       const collected = await this.driver.execute({ type: 'collect', entry: this.entry });
@@ -242,19 +175,10 @@ export class ProcessWindow {
     }
     if (this.releasing || this.released) return;
     this.bossManaged = true;
-    let bounds: any;
-    if (visible && this.isEmbedded) this.driver.layoutSurface(this.entry, TOOLBAR_HEIGHT);
-    if (visible && !this.isEmbedded && !this.parentWindow.isMinimized()) {
-      const area = this.parentWindow.getContentArea();
-      const scale = this.getMonitor().getScaleFactor();
-      bounds = {};
-      for (const key of ['x', 'y', 'width', 'height'] as const) bounds[key] = Math.floor(area[key] * scale);
-    }
-    const result = await this.driver.execute({ type: 'visibility', entry: this.entry, family: this.family,
-      visible, opaque: visible && this.parked, bounds });
+    if (visible) this.driver.layoutSurface(this.entry, TOOLBAR_HEIGHT);
+    const result = await this.driver.execute({ type: 'visibility', entry: this.entry, family: this.family, visible });
     if (!result || result.gone || result.visible !== visible) throw new Error('窗口显隐结果无效，请重新添加窗口');
     this.lastVisibility = visible;
-    if (visible) this.parked = false;
   }
 
   public activateForRestore(current?: () => boolean) {

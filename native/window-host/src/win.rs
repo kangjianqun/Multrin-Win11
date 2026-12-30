@@ -1,10 +1,10 @@
 use super::*;
-use std::{cell::RefCell, collections::HashMap, mem::zeroed, ptr::{null, null_mut}, process::{Child, Command as Process}, time::{Duration, Instant}};
+use std::{cell::{RefCell,Cell}, collections::HashMap, mem::zeroed, ptr::{null, null_mut}, process::{Child, Command as Process}, time::{Duration, Instant}};
 use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW},
+    Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW, COLOR_APPWORKSPACE, MonitorFromWindow, GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
-    UI::{HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,
+    UI::{Controls::{ShowScrollBar,SetScrollInfo},HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,GetSystemMetricsForDpi,
         SetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         SetThreadDpiHostingBehavior, GetWindowDpiHostingBehavior, AreDpiAwarenessContextsEqual,
         DPI_HOSTING_BEHAVIOR_MIXED, DPI_HOSTING_BEHAVIOR_INVALID}, WindowsAndMessaging::*}};
@@ -12,6 +12,7 @@ use std::os::windows::process::CommandExt;
 
 const WAKE: u32 = WM_APP + 91;
 const CHANGED: u32 = WM_APP + 92;
+const SURFACE_SCROLL:u32=WM_APP+93;
 const HOST_TAG: &str = "Multrin.Host.Session.v1";
 const SURFACE_TAG: &str = "Multrin.Surface.Session.v1";
 const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
@@ -73,7 +74,72 @@ unsafe fn state(window: HWND) -> Value {
         "dpi":GetDpiForWindow(window),"visible":IsWindowVisible(window)!=0,
         "minimized":IsIconic(window)!=0,"maximized":IsZoomed(window)!=0,"focused":GetForegroundWindow()==window})
 }
-struct Surface { window: HWND, token: u32, toolbar: u32 }
+struct Surface {
+    window: HWND, token: u32, toolbar: u32, sizing:Sizing,
+    scroll_x:Cell<i32>,scroll_y:Cell<i32>,sequence:Cell<usize>,last_plan:RefCell<Option<layout::Plan>>,
+}
+unsafe fn frame_border(window:HWND)->(i32,i32) {
+    let dpi=GetDpiForWindow(window).max(96);let padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,dpi);
+    (GetSystemMetricsForDpi(SM_CXSIZEFRAME,dpi)+padding,GetSystemMetricsForDpi(SM_CYSIZEFRAME,dpi)+padding)
+}
+unsafe fn frame_hit(window:HWND,point:LPARAM)->LRESULT {
+    if IsZoomed(window)!=0{return HTCLIENT as isize;}
+    let mut rect:RECT=zeroed();GetWindowRect(window,&mut rect);let (bx,by)=frame_border(window);
+    let x=point as i16 as i32;let y=(point>>16) as i16 as i32;
+    let left=x<rect.left+bx;let right=x>=rect.right-bx;let top=y<rect.top+by;let bottom=y>=rect.bottom-by;
+    (match (left,right,top,bottom) {
+        (true,_,true,_)=>HTTOPLEFT,(_,true,true,_)=>HTTOPRIGHT,
+        (true,_,_,true)=>HTBOTTOMLEFT,(_,true,_,true)=>HTBOTTOMRIGHT,
+        (true,_,_,_)=>HTLEFT,(_,true,_,_)=>HTRIGHT,(_,_,true,_)=>HTTOP,(_,_,_,true)=>HTBOTTOM,_=>HTCLIENT,
+    }) as isize
+}
+unsafe fn publish_plan(surface:&Surface,plan:&layout::Plan)->bool {
+    if surface.last_plan.borrow().as_ref()==Some(plan){return true;}
+    let sequence=surface.sequence.get().wrapping_add(2).max(2);surface.sequence.set(sequence);
+    if SetPropW(surface.window,wide("Multrin.Layout.Sequence.v1").as_ptr(),(sequence-1) as HANDLE)==0{return false;}
+    for (name,value) in [("X",plan.x),("Y",plan.y),("Width",plan.width),("Height",plan.height)] {
+        if SetPropW(surface.window,wide(&format!("Multrin.Layout.{name}.v1")).as_ptr(),value as isize as HANDLE)==0{return false;}
+    }
+    if SetPropW(surface.window,wide("Multrin.Layout.Sequence.v1").as_ptr(),sequence as HANDLE)==0{return false;}
+    *surface.last_plan.borrow_mut()=Some(plan.clone());true
+}
+unsafe fn layout_surface(surface:&Surface) {
+    let Ok(_scope)=DpiScope::window(surface.window) else{return;};
+    let mut client:RECT=zeroed();
+    GetClientRect(surface.window,&mut client);let style=GetWindowLongPtrW(surface.window,GWL_STYLE) as u32;
+    let old_h=style&WS_HSCROLL!=0;let old_v=style&WS_VSCROLL!=0;let dpi=GetDpiForWindow(surface.window).max(96);
+    let bar_w=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi);let bar_h=GetSystemMetricsForDpi(SM_CYHSCROLL,dpi);
+    let (horizontal,vertical)=surface.sizing.scrollbars(client.right+if old_v{bar_w}else{0},client.bottom+if old_h{bar_h}else{0},bar_w,bar_h);
+    if old_h!=horizontal{ShowScrollBar(surface.window,SB_HORZ,horizontal as i32);}
+    if old_v!=vertical{ShowScrollBar(surface.window,SB_VERT,vertical as i32);}
+    GetClientRect(surface.window,&mut client);
+    let plan=surface.sizing.fit(client.right,client.bottom,surface.scroll_x.get(),surface.scroll_y.get());
+    surface.scroll_x.set(plan.scroll_x);surface.scroll_y.set(plan.scroll_y);
+    for (axis,size,page,pos) in [(SB_HORZ,plan.width,client.right,plan.scroll_x),(SB_VERT,plan.height,client.bottom,plan.scroll_y)] {
+        let info=SCROLLINFO{cbSize:std::mem::size_of::<SCROLLINFO>() as u32,fMask:SIF_RANGE|SIF_PAGE|SIF_POS,
+            nMin:0,nMax:size-1,nPage:page.max(1) as u32,nPos:pos,nTrackPos:0};
+        SetScrollInfo(surface.window,axis,&info,1);
+    }
+    if !publish_plan(surface,&plan){return;}
+    let child=GetWindow(surface.window,GW_CHILD);
+    if !child.is_null(){position(child,surface.window,plan.x,plan.y,plan.width,plan.height,SWP_ASYNCWINDOWPOS);}
+}
+unsafe extern "system" fn surface_proc(window:HWND,message:u32,wparam:WPARAM,lparam:LPARAM)->LRESULT {
+    if message==WM_SIZE{PostMessageW(GetParent(window),CHANGED,0,0);}
+    if matches!(message,WM_HSCROLL|WM_VSCROLL|WM_MOUSEWHEEL|WM_MOUSEHWHEEL) {
+        let horizontal=message==WM_HSCROLL||message==WM_MOUSEHWHEEL||(message==WM_MOUSEWHEEL&&wparam&4!=0);
+        let axis=if horizontal{SB_HORZ}else{SB_VERT};
+        let (kind,value)=if message==WM_HSCROLL||message==WM_VSCROLL {
+            let mut info:SCROLLINFO=zeroed();info.cbSize=std::mem::size_of::<SCROLLINFO>() as u32;info.fMask=SIF_TRACKPOS;
+            GetScrollInfo(window,axis,&mut info);((wparam&0xffff) as u32,info.nTrackPos)
+        }else{
+            let delta=(wparam>>16) as i16 as i32; (9,delta/120*48*if message==WM_MOUSEHWHEEL{1}else{-1})
+        };
+        let encoded=((horizontal as u64)<<56)|((kind as u64)<<32)|(value as u32 as u64);
+        PostMessageW(GetParent(window),SURFACE_SCROLL,window as usize,encoded as isize);return 0;
+    }
+    DefWindowProcW(window,message,wparam,lparam)
+}
 unsafe fn has_foreign_owned(host: HWND, ui_pid: u32) -> bool {
     struct Search { host:HWND, ui:u32, found:bool }
     unsafe extern "system" fn visit(window:HWND,param:LPARAM)->i32 {
@@ -112,11 +178,12 @@ impl Host {
         RegisterClassW(&wc);
         let hosting=match HostingScope::mixed(){Ok(scope)=>scope,Err(error)=>{CloseHandle(process);return Err(error);}};
         let window = CreateWindowExW(WS_EX_APPWINDOW, class.as_ptr(), wide(&title).as_ptr(),
-            (WS_OVERLAPPEDWINDOW & !WS_CAPTION) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
             bounds.x, bounds.y, bounds.width.max(200), bounds.height.max(100), null_mut(), null_mut(), wc.hInstance, null());
         drop(hosting);
         if window.is_null() { CloseHandle(process); return Err("create-host-failed"); }
         if SetPropW(window, wide(HOST_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(window); CloseHandle(process); return Err("host-tag-failed"); }
+        SetWindowPos(window,null_mut(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
         SetTimer(window, 1, 100, None);
         ShowWindow(window, SW_HIDE); // Consume STARTUPINFO's initial show state.
         let host = Self { window, parent: process, parent_id: parent.process_id, recovery, session,
@@ -153,16 +220,7 @@ impl Host {
         for surface in self.surfaces.values() {
             let top = (surface.toolbar * dpi / 96) as i32;
             position(surface.window,self.window,0,top,rect.right.max(1),(rect.bottom-top).max(1),0);
-            // Resize requests for the foreign root are posted, never activated.
-            let child = GetWindow(surface.window, GW_CHILD);
-            if !child.is_null() {
-                // A legacy surface is bitmap-scaled by Windows. Its child
-                // needs the surface's logical units, not the root's pixels.
-                if let Ok(_scope)=DpiScope::window(surface.window) {
-                    let mut client:RECT=zeroed();GetClientRect(surface.window,&mut client);
-                    position(child,surface.window,0,0,client.right.max(1),client.bottom.max(1),SWP_ASYNCWINDOWPOS);
-                }
-            }
+            layout_surface(surface);
         }
     }
     unsafe fn sealed(&self) -> bool { self.disconnected }
@@ -215,12 +273,15 @@ impl Host {
                 if self.sealed() || identity.process_id != self.parent_id || !valid(&identity) { return Err("invalid-view"); }
                 self.view = Some(identity); self.layout(); Ok(json!(true))
             }
-            Command::CreateSurface { token, root, toolbar } => {
-                if self.sealed() || token == 0 || toolbar > 200 || !valid(&root) || self.surfaces.len() >= 128 { return Err("invalid-surface"); }
+            Command::CreateSurface { token, root, toolbar, sizing } => {
+                if self.sealed() || token == 0 || toolbar > 200 || !valid(&root) || !sizing.valid() || self.surfaces.len() >= 128 { return Err("invalid-surface"); }
                 if GetWindowDpiHostingBehavior(self.window)!=DPI_HOSTING_BEHAVIOR_MIXED{return Err("mixed-dpi-hosting-unavailable");}
                 let root_window=hwnd(&root.id)?;
                 let scope=DpiScope::window(root_window)?;
-                let surface = CreateWindowExW(WS_EX_NOPARENTNOTIFY, wide("STATIC").as_ptr(), wide("Multrin tab").as_ptr(),
+                let class=wide("MultrinSurfaceV2");let mut wc:WNDCLASSW=zeroed();wc.hInstance=GetModuleHandleW(null());
+                wc.lpszClassName=class.as_ptr();wc.lpfnWndProc=Some(surface_proc);wc.hCursor=LoadCursorW(null_mut(),IDC_ARROW);
+                wc.hbrBackground=(COLOR_APPWORKSPACE as usize+1) as _;RegisterClassW(&wc);
+                let surface = CreateWindowExW(WS_EX_NOPARENTNOTIFY, class.as_ptr(), wide("Multrin tab").as_ptr(),
                     WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, self.window, null_mut(), GetModuleHandleW(null()), null());
                 drop(scope);
                 if surface.is_null() { return Err("create-surface-failed"); }
@@ -228,7 +289,8 @@ impl Host {
                     DestroyWindow(surface);return Err("surface-dpi-mismatch");
                 }
                 if SetPropW(surface, wide(SURFACE_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(surface); return Err("surface-tag-failed"); }
-                self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar}); self.layout();
+                self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar,sizing,
+                    scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None)}); self.layout();
                 Ok(json!({"surface":(surface as usize).to_string()}))
             }
             Command::DestroySurface { surface, token } => {
@@ -269,6 +331,37 @@ impl Host {
 }
 unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_NCCALCSIZE => {
+            if IsZoomed(window)==0 {
+                let rect=if wparam!=0{&mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0]}else{&mut *(lparam as *mut RECT)};
+                let (bx,by)=frame_border(window);rect.left+=bx;rect.right-=bx;rect.bottom-=by;
+            }
+            return 0;
+        }
+        WM_NCHITTEST => return frame_hit(window,lparam),
+        WM_GETMINMAXINFO => {
+            let result=DefWindowProcW(window,message,wparam,lparam);
+            let info=&mut *(lparam as *mut MINMAXINFO);let mut monitor:MONITORINFO=zeroed();monitor.cbSize=std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mut monitor)!=0 {
+                info.ptMaxPosition.x=monitor.rcWork.left-monitor.rcMonitor.left;info.ptMaxPosition.y=monitor.rcWork.top-monitor.rcMonitor.top;
+                info.ptMaxSize.x=monitor.rcWork.right-monitor.rcWork.left;info.ptMaxSize.y=monitor.rcWork.bottom-monitor.rcWork.top;
+            }
+            let dpi=GetDpiForWindow(window).max(96) as i32;
+            info.ptMinTrackSize.x=200*dpi/96;info.ptMinTrackSize.y=100*dpi/96;return result;
+        }
+        SURFACE_SCROLL => {
+            HOST.with(|state| {if let Ok(state)=state.try_borrow(){if let Some(host)=state.as_ref(){
+                if host.disconnected{return;}
+                if let Some(surface)=host.surfaces.get(&wparam) {
+                    let bits=lparam as u64;let horizontal=((bits>>56)&1)!=0;let kind=((bits>>32)&0xffff) as u32;let value=bits as u32 as i32;
+                    let Ok(_scope)=DpiScope::window(surface.window)else{return;};let mut area:RECT=zeroed();GetClientRect(surface.window,&mut area);
+                    let (offset,page)=if horizontal{(&surface.scroll_x,area.right)}else{(&surface.scroll_y,area.bottom)};
+                    let next=match kind{0=>offset.get().saturating_sub(32),1=>offset.get().saturating_add(32),
+                        2=>offset.get().saturating_sub(page),3=>offset.get().saturating_add(page),4|5=>value,6=>0,7=>i32::MAX,9=>offset.get().saturating_add(value),_=>offset.get()};
+                    offset.set(next);layout_surface(surface);
+                }
+            }}});return 0;
+        }
         WM_CLOSE => {
             HOST.with(|state| { if let Ok(mut state) = state.try_borrow_mut() { if let Some(host) = state.as_mut() {
                 if host.disconnected { host.retry = Instant::now(); } else { output(json!({"version":VERSION,"session":host.session,"event":"close-requested"})); }

@@ -63,13 +63,14 @@ function valid(entry, addon) {
 }
 
 async function execute(command, addon) {
-  if (!command || !['attach-child', 'layout-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
+  if (!command || !['capture-child', 'attach-child', 'layout-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
     throw Error('Unknown window command');
   }
   const { entry } = command;
   if (!valid(entry, addon)) return { gone: true };
+  if (command.type === 'capture-child') return addon.captureChildWindow(entry.id, entry.host);
   if (command.type === 'attach-child') {
-    if (!entry.embedding || !addon.attachChildWindow(entry)) throw Error('原生子窗口嵌入未完成，请移出后重试或关闭实验模式');
+    if (!entry.embedding || !addon.attachChildWindow(entry)) throw Error('原生子窗口嵌入未完成，请移出后重试');
     return true;
   }
   if (command.type === 'release') {

@@ -108,11 +108,56 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
     }
     if (!multrinCanHostDpi(hwnd, host)) {
         const std::string message = std::string("DPI 模式不匹配：目标软件=") + multrinDpiName(hwnd) +
-            "，承载窗口=" + multrinDpiName(host) + "。请关闭“真实子窗口嵌入”并重启 Multrin，使用兼容模式。";
+            "，承载窗口=" + multrinDpiName(host) + "。原窗口未修改，请检查软件运行权限后重试。";
         multrinChildError(env, message.c_str()); return result;
     }
     if (GetPropW(hwnd, multrinChildTag)) {
         multrinChildError(env, "窗口仍有未完成的嵌入记录，请先恢复或移出原标签"); return result;
+    }
+    {
+        MultrinDpiScope scope(hwnd);
+        RECT client{}, outer{};
+        if (!GetClientRect(hwnd, &client) || !GetWindowRect(hwnd, &outer) || client.right <= 0 || client.bottom <= 0) {
+            multrinChildError(env, "软件客户区尺寸不可用，请先还原软件窗口"); return result;
+        }
+        const bool fixed = !(style & WS_THICKFRAME);
+        LONG minWidth=1,minHeight=1,maxWidth=0,maxHeight=0;
+        if (!fixed) {
+            const LONG frameWidth=(outer.right-outer.left)-client.right, frameHeight=(outer.bottom-outer.top)-client.bottom;
+            MINMAXINFO limits{};
+            limits.ptMinTrackSize={GetSystemMetrics(SM_CXMINTRACK),GetSystemMetrics(SM_CYMINTRACK)};
+            limits.ptMaxTrackSize={GetSystemMetrics(SM_CXMAXTRACK),GetSystemMetrics(SM_CYMAXTRACK)};
+            const auto defaultMax=limits.ptMaxTrackSize;
+            DWORD_PTR reply=0;
+            if (!SendMessageTimeoutW(hwnd,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits),
+                SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,350,&reply)) {
+                multrinChildError(env,"读取软件尺寸限制超时，请重试"); return result;
+            }
+            minWidth=limits.ptMinTrackSize.x-frameWidth;minHeight=limits.ptMinTrackSize.y-frameHeight;
+            if(minWidth<1)minWidth=1;if(minHeight<1)minHeight=1;
+            if(limits.ptMaxTrackSize.x>0 && limits.ptMaxTrackSize.x!=defaultMax.x)maxWidth=limits.ptMaxTrackSize.x-frameWidth;
+            if(limits.ptMaxTrackSize.y>0 && limits.ptMaxTrackSize.y!=defaultMax.y)maxHeight=limits.ptMaxTrackSize.y-frameHeight;
+            if(maxWidth<0)maxWidth=0;if(maxHeight<0)maxHeight=0;
+            if((maxWidth && maxWidth<minWidth)||(maxHeight && maxHeight<minHeight)) {
+                multrinChildError(env,"软件返回的尺寸限制无效，暂无法嵌入"); return result;
+            }
+        }
+        auto sizing=Napi::Object::New(env);
+        sizing.Set("fixed",Napi::Boolean::New(env,fixed));
+        sizing.Set("width",Napi::Number::New(env,client.right));sizing.Set("height",Napi::Number::New(env,client.bottom));
+        sizing.Set("minWidth",Napi::Number::New(env,minWidth));sizing.Set("minHeight",Napi::Number::New(env,minHeight));
+        sizing.Set("maxWidth",Napi::Number::New(env,maxWidth));sizing.Set("maxHeight",Napi::Number::New(env,maxHeight));
+        const DWORD childStyle=(static_cast<DWORD>(style)|WS_CHILD)&
+            ~(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_MINIMIZE|WS_MAXIMIZE);
+        const DWORD childEx=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))&
+            ~(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME);
+        RECT remaining{};using Adjust=BOOL(WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);using Dpi=UINT(WINAPI*)(HWND);
+        auto user=GetModuleHandleW(L"user32.dll");auto adjust=reinterpret_cast<Adjust>(GetProcAddress(user,"AdjustWindowRectExForDpi"));
+        auto dpi=reinterpret_cast<Dpi>(GetProcAddress(user,"GetDpiForWindow"));
+        if(adjust&&dpi)adjust(&remaining,childStyle,FALSE,childEx,dpi(hwnd));else AdjustWindowRectEx(&remaining,childStyle,FALSE,childEx);
+        sizing.Set("frameWidth",Napi::Number::New(env,remaining.right-remaining.left+((childStyle&WS_VSCROLL)?GetSystemMetrics(SM_CXVSCROLL):0)));
+        sizing.Set("frameHeight",Napi::Number::New(env,remaining.bottom-remaining.top+((childStyle&WS_HSCROLL)?GetSystemMetrics(SM_CYHSCROLL):0)));
+        result.Set("sizing",sizing);
     }
     result.Set("style", Napi::Number::New(env, static_cast<DWORD>(style)));
     result.Set("exStyle", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE))));
@@ -121,55 +166,6 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
     HWND focus = (gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)) ? gui.hwndFocus : hwnd;
     result.Set("focus", Napi::Number::New(env, reinterpret_cast<intptr_t>(focus)));
     return result;
-}
-
-Napi::Number multrinCreateSurface(const Napi::CallbackInfo& info) {
-    auto env = info.Env(); HWND host = multrinHwnd(info[0]);
-    MultrinDpiScope dpiScope(host);
-    DWORD pid = 0; GetWindowThreadProcessId(host, &pid);
-    ULONG_PTR token = info[1].As<Napi::Number>().Uint32Value();
-    if (!IsWindow(host) || pid != GetCurrentProcessId() || token == 0) {
-        multrinChildError(env, "无效的嵌入宿主"); return Napi::Number::New(env, 0);
-    }
-    // A standard native control participates in Electron's existing message
-    // loop. It starts hidden, so a newly attached tab cannot cover selection.
-    HWND surface = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"STATIC", L"Multrin child surface",
-        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, host, NULL, GetModuleHandleW(NULL), NULL);
-    if (!surface || !SetPropW(surface, multrinSurfaceTag, reinterpret_cast<HANDLE>(token))) {
-        if (surface) DestroyWindow(surface);
-        multrinChildError(env, "无法创建原生标签容器"); return Napi::Number::New(env, 0);
-    }
-    return Napi::Number::New(env, reinterpret_cast<intptr_t>(surface));
-}
-
-Napi::Boolean multrinPositionSurface(const Napi::CallbackInfo& info) {
-    HWND surface = multrinHwnd(info[0]), host = multrinHwnd(info[1]);
-    MultrinDpiScope dpiScope(host);
-    auto token = info[2].As<Napi::Number>().Uint32Value();
-    DWORD pid = 0; GetWindowThreadProcessId(surface, &pid);
-    if (!multrinSurface(surface, token) || pid != GetCurrentProcessId() || GetParent(surface) != host)
-        return Napi::Boolean::New(info.Env(), false);
-    using Dpi = UINT(WINAPI*)(HWND);
-    auto dpiFn = reinterpret_cast<Dpi>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
-    UINT dpi = dpiFn ? dpiFn(host) : 96;
-    int top = MulDiv(info[3].As<Napi::Number>().Int32Value(), dpi ? dpi : 96, 96);
-    RECT client{}; GetClientRect(host, &client);
-    int height = client.bottom - top;
-    return Napi::Boolean::New(info.Env(), SetWindowPos(surface, HWND_TOP, 0, top,
-        client.right > 0 ? client.right : 1, height > 0 ? height : 1,
-        SWP_NOACTIVATE | SWP_NOOWNERZORDER) != FALSE);
-}
-
-Napi::Boolean multrinDestroySurface(const Napi::CallbackInfo& info) {
-    HWND surface = multrinHwnd(info[0]);
-    if (!IsWindow(surface)) return Napi::Boolean::New(info.Env(), true);
-    DWORD pid = 0; GetWindowThreadProcessId(surface, &pid);
-    if (!multrinSurface(surface, info[1].As<Napi::Number>().Uint32Value()) || pid != GetCurrentProcessId() ||
-        GetWindow(surface, GW_CHILD) != NULL) {
-        multrinChildError(info.Env(), "嵌入窗口尚未释放，不能销毁标签容器");
-        return Napi::Boolean::New(info.Env(), false);
-    }
-    return Napi::Boolean::New(info.Env(), DestroyWindow(surface) != FALSE);
 }
 
 Napi::Number multrinChildToken(const Napi::CallbackInfo& info) {
@@ -194,15 +190,27 @@ Napi::Boolean multrinLayoutChild(const Napi::CallbackInfo& info) {
     HWND hwnd = multrinHwnd(entry.Get("id")), surface = multrinHwnd(embedding.Get("surface"));
     MultrinDpiScope dpiScope(surface);
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
-    if (!multrinSurface(surface, token) || GetParent(hwnd) != surface ||
+    if (!embedding.Has("isolated") || !embedding.Get("isolated").ToBoolean().Value() ||
+        !multrinSurface(surface, token) || GetParent(hwnd) != surface ||
         reinterpret_cast<ULONG_PTR>(GetPropW(hwnd, multrinChildTag)) != token) return Napi::Boolean::New(info.Env(), false);
     RECT client{}; GetClientRect(surface, &client);
+    int x=0,y=0,width=client.right,height=client.bottom;
+    if(embedding.Has("isolated") && embedding.Get("isolated").ToBoolean().Value()) {
+        auto sequence=reinterpret_cast<ULONG_PTR>(GetPropW(surface,L"Multrin.Layout.Sequence.v1"));
+        if(!sequence || (sequence&1))return Napi::Boolean::New(info.Env(),false);
+        x=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(surface,L"Multrin.Layout.X.v1")));
+        y=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(surface,L"Multrin.Layout.Y.v1")));
+        width=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(surface,L"Multrin.Layout.Width.v1")));
+        height=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(surface,L"Multrin.Layout.Height.v1")));
+        if(width<=0||height<=0||reinterpret_cast<ULONG_PTR>(GetPropW(surface,L"Multrin.Layout.Sequence.v1"))!=sequence)
+            return Napi::Boolean::New(info.Env(),false);
+    }
     RECT current{}; GetWindowRect(hwnd, &current);
     POINT origin{current.left, current.top}; ScreenToClient(surface, &origin);
-    if (origin.x == 0 && origin.y == 0 && current.right-current.left == client.right && current.bottom-current.top == client.bottom)
+    if (origin.x == x && origin.y == y && current.right-current.left == width && current.bottom-current.top == height)
         return Napi::Boolean::New(info.Env(), true);
-    return Napi::Boolean::New(info.Env(), SetWindowPos(hwnd, HWND_TOP, 0, 0,
-        client.right > 0 ? client.right : 1, client.bottom > 0 ? client.bottom : 1,
+    return Napi::Boolean::New(info.Env(), SetWindowPos(hwnd, HWND_TOP, x, y,
+        width > 0 ? width : 1, height > 0 ? height : 1,
         SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) != FALSE);
 }
 
@@ -299,6 +307,8 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     auto env = info.Env(); auto result = Napi::Object::New(env);
     HWND hwnd = multrinHwnd(info[0]); MultrinDpiScope dpiScope(hwnd, true);
     RECT bounds{}, client{}; GetWindowRect(hwnd, &bounds); GetClientRect(hwnd, &client);
+    POINT clientOrigin{};ClientToScreen(hwnd,&clientOrigin);
+    result.Set("clientX",Napi::Number::New(env,clientOrigin.x));result.Set("clientY",Napi::Number::New(env,clientOrigin.y));
     result.Set("style", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE))));
     result.Set("exStyle", Napi::Number::New(env, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE))));
     result.Set("parent", Napi::Number::New(env, reinterpret_cast<intptr_t>(GetParent(hwnd))));
@@ -306,6 +316,10 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     result.Set("width", Napi::Number::New(env, bounds.right - bounds.left));
     result.Set("height", Napi::Number::New(env, bounds.bottom - bounds.top));
     result.Set("clientWidth", Napi::Number::New(env, client.right)); result.Set("clientHeight", Napi::Number::New(env, client.bottom));
+    { MultrinDpiScope logical(hwnd);RECT logicalBounds{},logicalClient{};GetWindowRect(hwnd,&logicalBounds);GetClientRect(hwnd,&logicalClient);
+      result.Set("logicalWidth",Napi::Number::New(env,logicalBounds.right-logicalBounds.left));
+      result.Set("logicalHeight",Napi::Number::New(env,logicalBounds.bottom-logicalBounds.top));
+      result.Set("logicalClientWidth",Napi::Number::New(env,logicalClient.right));result.Set("logicalClientHeight",Napi::Number::New(env,logicalClient.bottom)); }
     result.Set("dpiMode", Napi::String::New(env, multrinDpiName(hwnd)));
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);

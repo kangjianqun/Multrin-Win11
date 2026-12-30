@@ -1,6 +1,9 @@
 name: Build Windows installer
 
 on:
+  push:
+    branches: ['build/win11.17']
+    paths: ['.github/build-request.json']
   workflow_dispatch:
     inputs:
       installer:
@@ -83,15 +86,15 @@ jobs:
           Set-Location ../..
           .\node_modules\.bin\electron.cmd scripts/test-window-service.cjs
 
-      - name: Check real application before packaging
-        run: node scripts/test-installed-app.cjs --source
-
       - name: Build and test independent native host
         run: |
           cargo test --locked --manifest-path native/window-host/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked --release --manifest-path native/window-host/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check real application before packaging
+        run: node scripts/test-installed-app.cjs --source
 
       # Terminate the REAL Electron application; both original software HWNDs
       # must survive and detach before their independent native parent closes.
@@ -104,20 +107,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=per-monitor,unaware-gdi
 
+      - name: Check one title bar, fixed sizing, limits and native scrolling
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --sizing-pair=fixed,bounded
+
       - name: Build Windows x64 installer
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: npm run package-win-local
 
       - name: Check packaged recovery watchdog
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
 
       - name: Check packaged application entry and actual visibility
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: node scripts/test-installed-app.cjs
 
       - name: Check packaged isolated host resources and actual recovery
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         run: |
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -125,8 +131,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --dpi-pair=per-monitor,unaware-gdi
 
+      - name: Check packaged frame and software sizing constraints
+        if: github.event_name == 'push' || inputs.installer
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --sizing-pair=fixed,bounded
+
       - name: Upload Windows downloads
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         uses: actions/upload-artifact@v7
         with:
           name: Multrin-Win11-x64
@@ -136,7 +146,7 @@ jobs:
           retention-days: 14
 
       - name: Write download instructions
-        if: inputs.installer
+        if: github.event_name == 'push' || inputs.installer
         shell: pwsh
         run: |
           @'
