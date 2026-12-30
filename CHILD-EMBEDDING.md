@@ -1,6 +1,6 @@
 # 原生子窗口嵌入
 
-win11.17 正在构建与验证。当前源码只使用独立原生承载的子窗口嵌入，已移除实验／兼容模式开关及独立窗口收纳路径。启动后仅需在菜单开启“允许拖入窗口”；该开关仍在每次启动时默认关闭。
+**1.3.1-win11.17 已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001/artifacts/18219383864) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001)。当前源码只使用独立原生承载的子窗口嵌入，已移除实验／兼容模式开关及独立窗口收纳路径。启动后仅需在菜单开启“允许拖入窗口”；该开关仍在每次启动时默认关闭。
 
 ## 窗口结构与标题栏
 
@@ -47,7 +47,7 @@ win11.17 正在构建与验证。当前源码只使用独立原生承载的子�
 
 ## 检查与构建
 
-本地通过 156 项 JavaScript 回归、2 项实际界面依赖检查、类型检查／编译及 10 项原生承载协议／布局测试。Windows 检查与安装包构建进行中；所有源码、真实窗口与打包后检查通过后才上传安装版 Multrin.exe。
+本地及 Windows 通过 156 项 JavaScript 回归、2 项实际界面依赖检查、类型检查／编译及 11 项原生承载协议／布局测试；只读服务 3 项测试也通过。所有源码、真实窗口与打包后检查通过后已上传安装版 Multrin.exe。构建源码：`06034fa515a8db4c52516c10733769e8c32db63d`。
 
 Windows 检查新增：原生标题栏高度与 UI 非客户区、顶部／侧边／底部缩放命中、最大化工作区；固定窗口客户区保持、有最小／最大尺寸窗口约束、原生滚动条出现／移动／消失；同时保留混合 DPI、标签切换、老板键、实际终止 Electron 后恢复及正常退出检查。
 
@@ -56,3 +56,5 @@ Windows 检查新增：原生标题栏高度与 UI 非客户区、顶部／侧�
 历史构建：[win11.16](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)、[win11.15](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。这些版本的实验开关与旧尺寸行为不代表当前源码。
 
 参考：[自定义原生边框](https://learn.microsoft.com/en-us/windows/win32/dwm/customframe)、[混合 DPI 承载](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddpihostingbehavior)、[窗口消息超时](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw)。
+
+本次 [Windows 构建](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001)确认：从打包后的 Multrin.exe 启动固定尺寸与有上下限的独立进程窗口，客户区保留、居中、原生滚动、单标题栏与缩放命中通过；两组混合 DPI、正常退出及实际终止 Electron 后恢复也通过。

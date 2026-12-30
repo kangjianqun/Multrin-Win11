@@ -7,7 +7,7 @@
 ## 当前交互
 
 - 在右上角 **⋯ → 允许拖入窗口** 开启接入。每次启动默认关闭；关闭后仍可移动和调整已收纳窗口。
-- 主窗口可以调整大小；右侧六点拖动区用于移动 Multrin，标签可拖动排序。
+- 主窗口可以调整大小；右侧六点拖动区用于移动 Multrin，标签可拖动排序。子软件按自身尺寸规则布局，不通过强行拉伸固定窗口来填满容器。
 - 下一个标签：**Ctrl+Tab**；上一个标签：**Ctrl+Shift+Tab**。支持 **Ctrl+1～Ctrl+9** 选择第 1～9 个可见标签。
 - 标签右键菜单可以单独隐藏标签；其他标签照常切换。通过 **⋯ → 隐藏的标签** 恢复。
 - **老板键设置**通过录制按键修改，初始值是 **Ctrl+L**。快捷键冲突时保留原设置。
@@ -16,29 +16,23 @@
 
 拖入双方的管理员权限需匹配；没有软件名称白名单。Windows 11 上的实际兼容性仍需按软件测试。
 
-## 本轮代码与构建
+## 当前版本与构建
 
-**1.3.1-win11.17 构建中**：修复重复标题栏与子软件尺寸限制；只保留真实子窗口嵌入，移除模式开关，开启“允许拖入窗口”即可接入。全部检查通过后更新下载地址。
+**1.3.1-win11.17 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001/artifacts/18219383864) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001)。退出旧版，解压后运行 Multrin.exe 安装。
 
-**1.3.1-win11.16 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。包含不同 DPI 软件无法接入的修复；每个标签容器匹配目标软件原有 DPI 模式，不修改软件的 DPI 设置。打包前后两组混合 DPI 的嵌入、切换、显隐、正常退出和界面终止恢复检查均通过。详见 [混合 DPI 说明](CHILD-EMBEDDING.md)。
+本版只使用独立原生承载的真实子窗口嵌入，已移除实验／兼容模式开关和独立窗口收纳路径。每次启动只需按需开启“允许拖入窗口”。旧版本的模式配置会被忽略；旧恢复记录仍可释放，不作为新窗口的备用收纳方式。
 
-**上一版 1.3.1-win11.15**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。解压后运行 Multrin.exe。包含工具栏白条／图标修复和 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。实验模式默认关闭，先开启实验开关，再开启允许拖入；切回兼容模式需关闭实验开关并重启。
+修复重复标题栏，保留一套标签栏与窗口按钮，并处理四边／四角缩放和最大化工作区。固定尺寸软件保留原客户区；可调整软件按接入前的标准最小／最大范围布局，较大容器中居中，较小容器中使用原生滚动条。混合 DPI 修复保留。
 
-**历史版 1.3.1-win11.14**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
+Windows 通过 156 项 JavaScript 回归、2 项实际界面依赖检查、类型检查与编译；原生承载／布局 11 项 Rust 测试和只读服务 3 项测试通过。源码与打包后检查均覆盖单标题栏、边缘缩放、最大化工作区、固定与受限客户区、滚动条出现／移动／消失、混合 DPI、快捷键、老板键、正常退出及实际终止 Electron 后恢复。源码提交：`06034fa515a8db4c52516c10733769e8c32db63d`。
 
-本版包含 Ctrl+1～Ctrl+9：按当前可见标签从左到右直接选择第 1～9 个，隐藏／正在关闭的标签不参与编号，Ctrl+9 是第九个；这些组合保留给标签切换，不能同时配置为老板键。
+这些检查运行在 Windows Server 2022，真实第三方软件、自绘游戏、125%／150% 与混合缩放多屏、Alt+Tab／任务栏视觉效果仍需 Win11 实测。强制结束原生承载进程或整个进程树仍可能丢失软件窗口。
 
-完成窗口接口、受控 preload、异步 IPC、新运行时与界面依赖迁移。自动检查中还修复了原生窗口销毁后轮询访问失效对象，以及关闭过程中的延迟回调和待提交拖入问题。独立 Win32 服务仍是只读原型，默认窗口后端保持旧适配器。
-
-详细的问题、修改和仍需处理的路径见 [CODE-REVIEW.md](CODE-REVIEW.md)，旧组件及替代方案见 [技术栈审计](MODERNIZATION-AUDIT.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
-
-本次 Windows Actions 通过 160 项回归、2 项实际界面依赖检查、完整类型检查与编译，以及只读服务／独立承载程序各 3 项 Rust 测试。原生模块、实际主入口、NSIS 安装包与打包后恢复检查均通过。打包后的 unaware + system、per-monitor + unaware-gdi 两组窗口完成布局、切换、老板键、正常退出和界面终止恢复；原有 Electron 窗口覆盖 per-monitor-v2。测试软件进程、未拖入窗口及新增弹窗的 DPI 均保持不变。构建源码：`625f8bfa347f8949215f8ba1d10e59673a0658b2`。
-
-真实入口检查覆盖按键录制、标签接入／切换、数字选签与隐藏过滤，以及收纳子窗口后的整组隐藏／还原。这些检查运行于 GitHub Windows Server 2022，不能代替具体游戏及 Win11 桌面的人工验收；完整迁移边界见 [MODERNIZATION-PROGRESS.md](MODERNIZATION-PROGRESS.md)。
+尺寸规则与恢复边界见 [子窗口嵌入说明](CHILD-EMBEDDING.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
 
 ## 本地检查与构建
 
-源码工具链为 Node 24（至少 24.15.0）、npm 12.2.3、Python 3.11、Visual Studio 2022 C++ 工具和 Rust 1.101.0；锁文件统一为 package-lock.json。原生模块仍通过 `scripts/rebuild-native.js` 重建。只读 Rust 服务原型不参与安装包；新增的独立原生承载程序在实验模式使用，并已加入后续安装包的构建与资源配置。
+源码工具链为 Node 24（至少 24.15.0）、npm 12.2.3、Python 3.11、Visual Studio 2022 C++ 工具和 Rust 1.101.0；锁文件统一为 package-lock.json。原生模块仍通过 `scripts/rebuild-native.js` 重建。只读 Rust 服务原型不参与安装包；独立原生承载程序是当前唯一收纳引擎，已加入安装包的构建与资源配置。
 
 安装依赖与检查源码：
 
@@ -49,7 +43,7 @@ npm run test:renderer
 npm run typecheck
 ```
 
-Windows 上运行应用前，另外执行 `npm rebuild electron uiohook-napi` 和 `npm run rebuild`。使用实验嵌入模式，还需执行 `npm run build:host`；仅编译源码可使用 `npm run build`，不会生成安装包。
+Windows 上运行应用前，另外执行 `npm rebuild electron uiohook-napi` 和 `npm run rebuild`。还需执行 `npm run build:host` 生成原生承载程序；仅编译源码可使用 `npm run build`，不会生成安装包。
 
 需要生成安装版时，在 Windows x64 工程目录执行：
 
@@ -69,11 +63,11 @@ powershell -ExecutionPolicy Bypass -File .\BUILD-WINDOWS.ps1
 
 ## Windows 11 验收要点
 
-1. 退出旧版，安装本次明确构建的版本；确认默认禁止新窗口拖入。
-2. 开启接入，分别拖入多个软件：每个标签只显示一个主窗口，四边拖入均不产生分屏。
-3. 测试窗口缩放、主窗口移动、标签排序、正反向快捷键切换和窗口拖出。
-4. 单独隐藏部分标签；剩余标签正常切换，恢复列表与真实状态一致。
-5. 录制、取消、更换老板键，测试快捷键冲突以及关闭设置界面后原按键是否可用。
-6. 循环隐藏到托盘与还原，检查 Alt+Tab、任务栏、当前标签及弹窗；隐藏期间关闭当前软件，再确认可还原其他标签。
-7. 测试相同／不同权限、混合 DPI 多屏及游戏窗口，记录具体版本与表现。
-8. 退出 Multrin，确认被收纳的软件仍可见、可操作；异常恢复日志在 `%USERPROFILE%\.multrin\recovery\recovery.log`。
+1. 退出旧版后安装，确认默认禁止新窗口拖入，菜单不再有模式切换开关。
+2. 开启接入，拖入固定尺寸游戏与可调整窗口的软件，确认一标签一个软件且只有一排标题栏／窗口按钮。
+3. 放大主窗口，检查固定软件保持原客户区且居中；缩小主窗口，使用滚动条查看超出区域，确认点击位置与画面一致。
+4. 检查可调整软件的最小／最大尺寸，确认各标签独立布局，切换或老板键恢复不再把固定软件铺满。
+5. 测试边缘与四角缩放、右侧拖动区、最大化／还原和 Windows 吸附，确认内容不覆盖任务栏。
+6. 测试标签排序、Ctrl+Tab／Ctrl+Shift+Tab、Ctrl+1～Ctrl+9、隐藏指定标签以及老板键录制与整组显隐。
+7. 移出标签或退出 Multrin，确认软件原样式、尺寸和可见性恢复；同时检查所属弹窗、Alt+Tab 和任务栏。
+8. 测试权限匹配、125%／150% 缩放及多屏移动。软件改变内部固定分辨率后，可移出再拖入以重新读取尺寸规则。日志在 `%USERPROFILE%\.multrin\recovery\recovery.log`。

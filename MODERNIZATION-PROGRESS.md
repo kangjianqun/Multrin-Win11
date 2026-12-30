@@ -1,5 +1,11 @@
 # 技术栈迁移进度
 
+**当前：1.3.1-win11.17 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001/artifacts/18219383864) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001)。只保留 NativeWindowDriver 与独立 Rust window-host 的子窗口嵌入，移除模式开关、旧独立窗口收纳和透明停放；历史数据恢复能力保留。
+
+本版统一原生非客户区、边缘命中与最大化工作区，消除重复标题栏；按软件客户区及尺寸范围居中／滚动布局。156 项 JavaScript 回归、2 项界面检查、11 项原生承载／布局测试及 3 项只读服务测试通过，源码与打包后实际窗口检查全部通过。源码：`06034fa515a8db4c52516c10733769e8c32db63d`。详见 [当前嵌入说明](CHILD-EMBEDDING.md)。
+
+以下为 .16 及更早迁移基线，描述当时的实验开关和旧后端，不代表当前可选模式。
+
 **1.3.1-win11.16 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252/artifacts/18215169749) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52690389252)。包含按目标 DPI context 创建容器的 MIXED DPI 承载修复。160 项回归、两组各 3 项 Rust 测试、NSIS 打包、打包后主入口及两组混合 DPI 的实际窗口恢复检查均通过，详情见 [实验说明](CHILD-EMBEDDING.md)。源码：`625f8bfa347f8949215f8ba1d10e59673a0658b2`。
 
 **1.3.1-win11.15 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。包含独立原生承载的 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)、工具栏修复及标签选中状态同步修复。160 项回归、2 项界面检查、两组各 3 项 Rust 测试、NSIS 打包与打包后实际主入口／窗口恢复全部通过。源码提交：`cd97d545d92423d27a3a320833c5d1c4013c6996`。
