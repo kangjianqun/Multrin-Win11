@@ -12,6 +12,22 @@ async function recoverOne(entry, addon) {
     if (!addon.restoreChildWindow(entry)) throw Error('Cannot detach embedded window; recovery record retained');
     return 'child-restored';
   }
+  if (entry.visibilityOnly) {
+    const owner = addon.getWindowOwner(entry.id);
+    if (owner && owner !== entry.host && owner !== entry.owner) return 'owner-already-changed';
+    const desired = entry.owner && addon.isWindow(entry.owner) ? entry.owner : 0;
+    if (owner !== desired) addon.setWindowOwner(entry.id,desired);
+    if (addon.getWindowOwner(entry.id) !== desired) throw Error('Cannot release owned dialog');
+    if (entry.restoreVisible) {
+      if (!addon.showHostedWindowAsync(entry.id,true)) throw Error('Cannot restore owned dialog');
+      const deadline=Date.now()+2000;
+      while (addon.isWindow(entry.id) && !addon.isWindowVisible(entry.id)) {
+        if (Date.now()>=deadline) throw Error('Owned dialog visibility timed out');
+        await new Promise(resolve=>setTimeout(resolve,30));
+      }
+    }
+    return 'owned-dialog-restored';
+  }
   if (entry.auxiliary && !entry.restoreVisible) return;
   const owner = addon.getWindowOwner(entry.id);
   if (owner && owner !== entry.host && owner !== entry.owner) return;
@@ -60,11 +76,15 @@ async function execute(command, addon) {
     for (let pass = 0; pass < 8; pass++) {
       let added = false;
       for (const id of candidates) {
-        if (roots.has(id) || !roots.has(addon.getWindowOwner(id))) continue;
-        roots.add(id); added = true;
+        if (roots.has(id)) continue;
+        const owner=addon.getWindowOwner(id);
         const info = addon.initWindow(id);
+        const hostedDialog=entry.embedding?.isolated && owner===entry.host && info.processId===entry.processId;
+        if (!roots.has(owner) && !hostedDialog) continue;
+        roots.add(id); added = true;
         result.push({ id, processId: info.processId, stamp: addon.getProcessStamp(info.processId),
-          owner: addon.getWindowOwner(id), host: entry.host, root: entry.id, auxiliary: true,
+          owner: hostedDialog ? 0 : owner, host: entry.host, root: entry.id, auxiliary: true,
+          ...(hostedDialog?{visibilityOnly:true}:{}),
           restoreVisible: addon.isWindowVisible(id), shellStyle: addon.getWindowShellStyle(id),
           bounds: addon.getWindowBounds(id) });
       }
@@ -170,6 +190,23 @@ async function run(args) {
     try {
     const entries = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows;
     const indices = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => String(entry.host) === host);
+    const members=new Set([Number(host),...indices.map(({entry})=>entry.id)]);
+    const uiPid=Number(args[4]||0),hostPid=native.initWindow(Number(host)).processId;
+    const candidates=native.getWindows();
+    for(let pass=0;pass<8;pass++) {
+      let added=false;
+      for(const id of candidates) {
+        if(members.has(id))continue;
+        const owner=native.getWindowOwner(id);if(!members.has(owner))continue;
+        const info=native.initWindow(id);
+        if(info.processId===uiPid||info.processId===hostPid)continue;
+        const entry={id,processId:info.processId,stamp:native.getProcessStamp(info.processId),host:Number(host),
+          owner:owner===Number(host)?0:owner,auxiliary:true,visibilityOnly:true,
+          restoreVisible:native.isWindowVisible(id),shellStyle:native.getWindowShellStyle(id),bounds:native.getWindowBounds(id)};
+        indices.push({entry,index:-1});members.add(id);added=true;
+      }
+      if(!added)break;
+    }
     for (const {entry} of indices.filter(({entry})=>entry.embedding?.isolated)) {
       const until = Date.now()+10000;
       while (true) {
@@ -245,7 +282,8 @@ async function run(args) {
   // stalled the native host's GUI thread and its timer cannot run.
   const hosts = [...new Set(entries.filter(delegated).map(entry=>entry.host))];
   const nativeResults = await Promise.all(hosts.map(host=>new Promise(resolve=>{
-    const worker=spawn(process.execPath,[__filename,'--recover-native-host',manifest,String(host),modulePath],{
+    const uiPid=Number(path.basename(manifest).split('-')[0]);
+    const worker=spawn(process.execPath,[__filename,'--recover-native-host',manifest,String(host),modulePath,String(uiPid)],{
       stdio:'ignore',windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
     });
     const timer=setTimeout(()=>worker.kill(),30000);

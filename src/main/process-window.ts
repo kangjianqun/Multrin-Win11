@@ -269,6 +269,17 @@ export class ProcessWindow {
       try {
         if (!this.entry || (!this.hosted && !this.released)) return;
         if (!this.released) {
+          if (this.entry.embedding?.isolated && this.isWindow()) {
+            const collected = await this.driver.execute({ type:'collect', entry:this.entry });
+            if (Array.isArray(collected)) {
+              for (const member of collected) {
+                const previous=this.family.find(item=>item.id===member.id && item.stamp===member.stamp);
+                const record={...member,restoreVisible:member.restoreVisible||!!previous?.restoreVisible};
+                this.family=this.family.filter(item=>item.id!==record.id).concat(record);
+                windowRecovery.track(record);
+              }
+            }
+          }
           const result = await this.driver.execute({ type: 'release', entry: this.entry, family: this.family });
           if (result !== true && !(result && result.gone)) throw new Error('窗口释放未确认');
           // Never destroy a surface until SetParent + full-style restoration

@@ -17,10 +17,13 @@ Napi::Boolean multrinAttachHostView(const Napi::CallbackInfo& info) {
     HWND view = multrinHwnd(info[0]), host = multrinHwnd(info[1]);
     auto token = info[2].As<Napi::Number>().Uint32Value();
     DWORD pid = 0; auto thread = GetWindowThreadProcessId(view, &pid);
-    if (pid != GetCurrentProcessId() || thread != GetCurrentThreadId() || !IsWindow(host) ||
-        reinterpret_cast<ULONG_PTR>(GetPropW(host, L"Multrin.Host.Session.v1")) != token || !multrinSameDpi(view, host)) {
-        multrinChildError(info.Env(), "无法连接独立承载窗口"); return Napi::Boolean::New(info.Env(), false);
+    if (pid != GetCurrentProcessId()) { multrinChildError(info.Env(), "Native view PID mismatch"); return Napi::Boolean::New(info.Env(), false); }
+    if (thread != GetCurrentThreadId()) { multrinChildError(info.Env(), "Native view GUI thread mismatch"); return Napi::Boolean::New(info.Env(), false); }
+    if (!IsWindow(host)) { multrinChildError(info.Env(), "Native host window is gone"); return Napi::Boolean::New(info.Env(), false); }
+    if (reinterpret_cast<ULONG_PTR>(GetPropW(host, L"Multrin.Host.Session.v1")) != token) {
+        multrinChildError(info.Env(), "Native host session tag mismatch"); return Napi::Boolean::New(info.Env(), false);
     }
+    if (!multrinSameDpi(view, host)) { multrinChildError(info.Env(), "Native view DPI mismatch"); return Napi::Boolean::New(info.Env(), false); }
     auto original = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(view, GWLP_WNDPROC));
     SetPropW(view, multrinViewProc, reinterpret_cast<HANDLE>(original)); SetPropW(view, multrinViewParent, host);
     if (!multrinLong(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(multrinViewWindowProc))) return Napi::Boolean::New(info.Env(), false);

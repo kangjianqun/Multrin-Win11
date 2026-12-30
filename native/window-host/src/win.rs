@@ -4,7 +4,8 @@ use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARA
     Graphics::Gdi::{ClientToScreen, ScreenToClient, COLOR_WINDOW},
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
-    UI::{HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}, WindowsAndMessaging::*}};
+    UI::{HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,
+        SetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}, WindowsAndMessaging::*}};
 use std::os::windows::process::CommandExt;
 
 const WAKE: u32 = WM_APP + 91;
@@ -49,6 +50,20 @@ unsafe fn state(window: HWND) -> Value {
         "minimized":IsIconic(window)!=0,"maximized":IsZoomed(window)!=0,"focused":GetForegroundWindow()==window})
 }
 struct Surface { window: HWND, token: u32, toolbar: u32 }
+unsafe fn has_foreign_owned(host: HWND, ui_pid: u32) -> bool {
+    struct Search { host:HWND, ui:u32, found:bool }
+    unsafe extern "system" fn visit(window:HWND,param:LPARAM)->i32 {
+        let state=&mut *(param as *mut Search);let mut pid=0;GetWindowThreadProcessId(window,&mut pid);
+        if pid==GetCurrentProcessId() || pid==state.ui {return 1;}
+        let mut owner=GetWindow(window,GW_OWNER);
+        for _ in 0..16 {
+            if owner.is_null(){break;}
+            if owner==state.host {state.found=true;return 0;}
+            owner=GetWindow(owner,GW_OWNER);
+        }1
+    }
+    let mut state=Search{host,ui:ui_pid,found:false};EnumWindows(Some(visit),&mut state as *mut Search as isize);state.found
+}
 struct Host {
     window: HWND, parent: HANDLE, parent_id: u32, recovery: Recovery, session: String,
     view: Option<Identity>, surfaces: HashMap<usize, Surface>, disconnected: bool,
@@ -58,6 +73,9 @@ impl Drop for Host { fn drop(&mut self) { unsafe { CloseHandle(self.parent); } }
 impl Host {
     unsafe fn create(parent: Identity, recovery: Recovery, bounds: Bounds, token: u32, title: String, icon: String, session: String) -> Result<Self, &'static str> {
         if parent.process_id == 0 || parent.process_id == GetCurrentProcessId() || stamp(parent.process_id) != parent.stamp || token == 0 { return Err("invalid-parent"); }
+        if !valid(&parent) { return Err("invalid-parent-window"); }
+        let context=GetWindowDpiAwarenessContext(hwnd(&parent.id)?);
+        if GetAwarenessFromDpiAwarenessContext(context)!=2 || SetThreadDpiAwarenessContext(context).is_null() { return Err("incompatible-ui-dpi"); }
         for path in [&recovery.executable, &recovery.script, &recovery.module, &recovery.manifest] {
             if !std::path::Path::new(path).is_absolute() || path.len() > 4096 { return Err("invalid-recovery-path"); }
         }
@@ -144,7 +162,7 @@ impl Host {
         if let Some(job) = &mut self.recovery_job {
             if let Ok(Some(status)) = job.try_wait() { self.recovery_ok = status.success(); self.recovery_job = None; self.retry = Instant::now() + Duration::from_secs(5); }
         }
-        if self.recovery_ok && self.surfaces.values().all(|s| GetWindow(s.window, GW_CHILD).is_null()) {
+        if self.recovery_ok && !has_foreign_owned(self.window,self.parent_id) && self.surfaces.values().all(|s| GetWindow(s.window, GW_CHILD).is_null()) {
             for surface in self.surfaces.values() { DestroyWindow(surface.window); }
             self.surfaces.clear(); DestroyWindow(self.window); return;
         }
@@ -154,7 +172,7 @@ impl Host {
             // parent HWND alive until every software root has been detached.
             let mut command = Process::new(&self.recovery.executable);
             command.args([&self.recovery.script, "--recover-native-host", &self.recovery.manifest,
-                &(self.window as usize).to_string(), &self.recovery.module]);
+                &(self.window as usize).to_string(), &self.recovery.module, &self.parent_id.to_string()]);
             command.env("ELECTRON_RUN_AS_NODE", "1").creation_flags(0x08000000);
             command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             match command.spawn() {
@@ -206,7 +224,7 @@ impl Host {
                 self.layout(); Ok(state(self.window))
             }
             Command::Close => {
-                if self.has_writer() || self.surfaces.values().any(|s| !GetWindow(s.window,GW_CHILD).is_null()) { return Err("software-still-attached"); }
+                if self.has_writer() || has_foreign_owned(self.window,self.parent_id) || self.surfaces.values().any(|s| !GetWindow(s.window,GW_CHILD).is_null()) { return Err("software-still-attached"); }
                 if self.view.as_ref().is_some_and(|view| valid(view)) { return Err("view-still-attached"); }
                 for surface in self.surfaces.values() { DestroyWindow(surface.window); }
                 self.surfaces.clear(); DestroyWindow(self.window); Ok(json!(true))
