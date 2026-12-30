@@ -66,7 +66,7 @@ export const settings = new Settings();
 
 export const iohook = new InputMonitor(uIOhook);
 
-app.on('ready', () => {
+const initializeApp = () => {
   if (!gotTheLock) return;
   if (verifyMode) console.log('[verify] starting global input');
   iohook.start();
@@ -165,7 +165,10 @@ app.on('ready', () => {
       windowExecutor.close(); app.exit(1);
     });
   }
-});
+};
+// Native dependencies can take time to load; support an already-ready app.
+if (app.isReady()) initializeApp();
+else app.once('ready', initializeApp);
 
 app.on('window-all-closed', () => {
   app.quit();

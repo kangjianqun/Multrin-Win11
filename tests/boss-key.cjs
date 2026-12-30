@@ -2,7 +2,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), assert = r
 const { EventEmitter } = require('events');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
 const app = new EventEmitter(), hooks = new EventEmitter(), shortcuts = new Map();
-Object.assign(app, { requestSingleInstanceLock: () => true, setPath() {}, getAppPath: () => '/tmp' });
+Object.assign(app, { isReady: () => false, requestSingleInstanceLock: () => true, setPath() {}, getAppPath: () => '/tmp' });
 hooks.start = hooks.stop = () => {};
 class AppWindow {
   constructor() { this.isBossHidden = false; this.toggles = 0; }

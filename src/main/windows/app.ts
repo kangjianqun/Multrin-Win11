@@ -76,6 +76,7 @@ export class AppWindow extends DesktopWindow {
     });
 
     this.once('closed', () => {
+      this.stopWindowCapturing();
       const index = appWindows.indexOf(this);
       if (index !== -1) appWindows.splice(index, 1);
     });
@@ -101,7 +102,7 @@ export class AppWindow extends DesktopWindow {
     windowManager.requestAccessibility();
 
     const updateBounds = () => {
-      if (this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
+      if (this.isDestroyed() || this.isClosing || this.isBossHidden || this.isSwitchingContainer || (visibilityController && visibilityController.busy)) return;
 
       if (!this.isUpdatingContentBounds && this.selectedContainer) {
         this.selectedContainer.rearrangeWindows();
@@ -110,7 +111,7 @@ export class AppWindow extends DesktopWindow {
 
     this.on('move', updateBounds);
     this.on('resize', updateBounds);
-    this.on('focus', () => this.controlShortcuts(this.getHandle()));
+    this.on('focus', () => { if (!this.isDestroyed()) this.controlShortcuts(this.getHandle()); });
     this.on('minimize', () => this.releaseTabShortcuts());
 
     this.on('close', (event: any) => {
@@ -129,11 +130,7 @@ export class AppWindow extends DesktopWindow {
         });
         return;
       }
-      clearInterval(this.interval);
-      this.resetDragState();
-      for (const dispose of this.captureDisposers) dispose();
-      this.captureDisposers = [];
-      this.releaseTabShortcuts();
+      this.stopWindowCapturing();
       // Release ownership synchronously, before destroying the host window.
       for (const container of [...this.containers]) {
         for (const window of [...container.windows]) {
@@ -316,7 +313,7 @@ export class AppWindow extends DesktopWindow {
 
         if (this.isUpdatingContentBounds) {
           setTimeout(() => {
-            if (this.selectedContainer) {
+            if (!this.isDestroyed() && !this.isClosing && this.selectedContainer) {
               this.selectedContainer.rearrangeWindows();
             }
           }, 100);
@@ -353,6 +350,15 @@ export class AppWindow extends DesktopWindow {
   private listen(emitter: any, event: string, listener: (...args: any[]) => void) {
     emitter.on(event, listener);
     this.captureDisposers.push(() => emitter.removeListener(event, listener));
+  }
+
+  private stopWindowCapturing() {
+    clearInterval(this.interval);
+    this.interval = undefined;
+    this.resetDragState();
+    for (const dispose of this.captureDisposers) dispose();
+    this.captureDisposers = [];
+    this.releaseTabShortcuts();
   }
 
   private cancelPendingAttachment() {
@@ -433,6 +439,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   private intervalCallback() {
+    if (this.isDestroyed() || this.isClosing) return;
     if (!this.isMinimized()) {
       for (const container of [...this.containers]) {
         if (!container) continue;
@@ -456,6 +463,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   public mouseDragWindow(e: any) {
+    if (this.isDestroyed() || this.isClosing) return;
     if (
       !this.isBossHidden &&
       !this.isSwitchingContainer &&
@@ -615,7 +623,7 @@ export class AppWindow extends DesktopWindow {
     }
 
     setTimeout(() => {
-      if (!this.isDestroyed() && this.containers.includes(container)) {
+      if (!this.isDestroyed() && !this.isClosing && this.containers.includes(container)) {
         this.selectContainer(container);
       }
     }, 50);
@@ -780,6 +788,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   public selectContainer(container: Container) {
+    if (this.isDestroyed() || this.isClosing) return;
     if (visibilityController && visibilityController.busy) return;
     if (!container || container.isRemoving || !this.containers.includes(container) || this.hiddenContainers.has(container.id) || this.isSwitchingContainer || this.isBossHidden) return;
     if (container === this.selectedContainer) return;

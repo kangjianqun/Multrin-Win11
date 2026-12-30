@@ -542,6 +542,28 @@ test('dropping a new window never raises the previous tab through legacy topmost
   up(f);
   assert.equal(raised, 0);
 });
+test('polling and drag callbacks stop before reading a destroyed or closing host', () => {
+  const f = fixture();
+  f.app.isMinimized = () => { throw Error('native host destroyed'); };
+  f.app.isDestroyed = () => true;
+  assert.doesNotThrow(() => f.app.intervalCallback());
+  assert.doesNotThrow(() => f.app.mouseDragWindow({}));
+  f.app.isDestroyed = () => false; f.app.releaseInProgress = true;
+  assert.doesNotThrow(() => f.app.intervalCallback());
+  assert.doesNotThrow(() => f.app.mouseDragWindow({}));
+});
+test('capture cleanup is idempotent and releases only owned shortcuts and subscriptions', () => {
+  const f = fixture(), container = { id: 100, windows: [{ id: 10 }] };
+  f.app.containers = [container]; f.app.selectedContainer = container;
+  f.shortcuts.set('Control+L', () => {}); f.wm.emit('window-activated', { id: 10 });
+  f.app.interval = 1;
+  f.app.stopWindowCapturing(); f.app.stopWindowCapturing();
+  assert.equal(f.app.interval, undefined);
+  assert.equal(f.hooks.listenerCount('mousedown'), 0);
+  assert.equal(f.ipc.listenerCount('select-window'), 0);
+  assert.equal(f.wm.listenerCount('window-activated'), 0);
+  assert.equal(f.shortcuts.size, 1); assert(f.shortcuts.has('Control+L'));
+});
 (async () => {
   for (const [name, fn] of tests) { await fn(); console.log('PASS ' + name); }
   console.log(`${tests.length} regression tests passed (native APIs mocked).`);

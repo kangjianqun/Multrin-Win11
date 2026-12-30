@@ -34,7 +34,7 @@ export class MenuWindow extends PopupWindow {
   }
 
   public hide() {
-    super.hide();
+    if (!this.isDestroyed()) super.hide();
     this.visible = false;
   }
 
