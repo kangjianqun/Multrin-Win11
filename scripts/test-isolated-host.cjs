@@ -71,7 +71,7 @@ app.whenReady().then(async()=>{
       await new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>reject(Error('empty UI native drag timed out')),10000);
         probe.once('message',value=>{clearTimeout(timer);assert.equal(value.event,'drag-complete');resolve();});
-        probe.send({action:'drag-toolbar',target:empty.id});
+        probe.send({action:'drag-toolbar',target:empty.id,x:Math.round(empty.drag.x),y:Math.round(empty.drag.y)});
       });
       await until(()=>{const now=addon.inspectChildWindow(empty.id);return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;},
         'six-dot dragging failed before any software was attached');
@@ -112,6 +112,15 @@ app.whenReady().then(async()=>{
       assert(Math.abs(click.x-24)<=1&&Math.abs(click.y-36)<=1,JSON.stringify(click));
       assert(Math.abs(click.x-click.cachedX)<=1&&Math.abs(click.y-click.cachedY)<=1,
         `cached game client origin changed after embedding: ${JSON.stringify(click)}`);
+      const sizing=selected.embedding.sizing;
+      if(sizing.fixed||(sizing.maxWidth>0&&sizing.maxWidth<1000000&&sizing.maxHeight>0&&sizing.maxHeight<1000000)) {
+        const bounded=addon.inspectChildWindow(Number(nativeHost.id));
+        assert.equal((await input('resize-root')).event,'resize-complete');
+        const attempted=addon.inspectChildWindow(Number(nativeHost.id));
+        assert.equal(attempted.width,bounded.width,'physical corner dragging exceeded software width');
+        assert.equal(attempted.height,bounded.height,'physical corner dragging exceeded software height');
+        console.log('ROOT LIMIT: physical corner dragging stopped at the selected software maximum');
+      }
       console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
     }
     let dialog;

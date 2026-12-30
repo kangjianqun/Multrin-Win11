@@ -82,9 +82,13 @@ fn main() { unsafe {
             if let Ok(line)=line {
                 if line.contains("create-dialog"){PostThreadMessageW(thread,WM_APP+1,0,0);}
                 else if line.contains("drag-toolbar"){
-                    let target=serde_json::from_str::<serde_json::Value>(&line).ok().and_then(|v|v.get("target").and_then(|n|n.as_u64())).unwrap_or(0);
-                    PostThreadMessageW(thread,WM_APP+3,target as usize,0);
+                    let value=serde_json::from_str::<serde_json::Value>(&line).unwrap();
+                    let target=value.get("target").and_then(|n|n.as_u64()).unwrap_or(0);
+                    let x=value.get("x").and_then(|n|n.as_i64()).unwrap_or(0) as u32;
+                    let y=value.get("y").and_then(|n|n.as_i64()).unwrap_or(0) as u32;
+                    PostThreadMessageW(thread,WM_APP+3,target as usize,(((x as u64)<<32)|y as u64) as isize);
                 }
+                else if line.contains("resize-root"){PostThreadMessageW(thread,WM_APP+4,0,0);}
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -94,8 +98,8 @@ fn main() { unsafe {
         if message.message==WM_APP+1 {
             let dialog=create(root,"New DPI owned dialog");send(dialog,sentinel,&mode);continue;
         }
-        if message.message==WM_APP+2 || message.message==WM_APP+3 {
-            let drag=message.message==WM_APP+3;
+        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 {
+            let resizing=message.message==WM_APP+4;let drag=message.message==WM_APP+3||resizing;
             // This is a disposable CI probe, never user software. Inject real
             // input so OS hit-testing and client/screen conversion are tested.
             let previous=SetThreadDpiAwarenessContext(if drag{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}else{GetWindowDpiAwarenessContext(root)});
@@ -103,6 +107,8 @@ fn main() { unsafe {
             let mut client:RECT=zeroed();GetClientRect(target,&mut client);
             let dpi=GetDpiForWindow(target).max(96) as i32;
             let mut point=if drag{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
+            if drag&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
+            if resizing{let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);point=POINT{x:rect.right-2,y:rect.bottom-2};ScreenToClient(target,&mut point);}
             ClientToScreen(target,&mut point);
             if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
             SetThreadDpiAwarenessContext(previous);
@@ -115,7 +121,7 @@ fn main() { unsafe {
                 std::thread::sleep(std::time::Duration::from_millis(160));
                 if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*12,point.y+step*6);std::thread::sleep(std::time::Duration::from_millis(30));}}
                 button(MOUSEEVENTF_LEFTUP);
-                if drag{println!("{}",serde_json::json!({"event":"drag-complete"}));io::stdout().flush().unwrap();}
+                if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"}}));io::stdout().flush().unwrap();}
             });
             continue;
         }

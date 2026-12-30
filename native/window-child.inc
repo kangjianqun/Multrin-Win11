@@ -195,10 +195,12 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
         // Keep the software's non-client calculation intact. Older games can
         // cache the original caption/border offsets for their mouse model.
         // Crop the ORIGINAL frame at the surface instead of removing it.
-        POINT origin{};ClientToScreen(hwnd,&origin);
+        POINT origin{},far{client.right,client.bottom};ClientToScreen(hwnd,&origin);ClientToScreen(hwnd,&far);
+        origin.x=lower(origin.x,far.x);origin.y=lower(origin.y,far.y);
         const LONG vertical=(style&WS_VSCROLL)?GetSystemMetrics(SM_CXVSCROLL):0;
         const LONG horizontal=(style&WS_HSCROLL)?GetSystemMetrics(SM_CYHSCROLL):0;
-        const bool leftScroll=(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_LEFTSCROLLBAR)!=0;
+        const auto ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+        const bool leftScroll=((ex&WS_EX_LEFTSCROLLBAR)!=0)!=((ex&WS_EX_LAYOUTRTL)!=0);
         const LONG left=origin.x-outer.left-(leftScroll?vertical:0),top=origin.y-outer.top;
         const LONG right=(outer.right-outer.left)-client.right-(origin.x-outer.left)-(leftScroll?0:vertical);
         const LONG bottom=(outer.bottom-outer.top)-client.bottom-top-horizontal;

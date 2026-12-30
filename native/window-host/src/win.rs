@@ -250,6 +250,7 @@ impl Host {
         for(tag,value) in [(CAP_WIDTH,limits.0),(CAP_HEIGHT,limits.1)] {
             if value==0{RemovePropW(self.window,wide(tag).as_ptr());}else{SetPropW(self.window,wide(tag).as_ptr(),value as usize as HANDLE);}
         }
+        if IsIconic(self.window)!=0{return;}
         let mut current:RECT=zeroed();GetWindowRect(self.window,&mut current);
         let mut next=current;
         if IsZoomed(self.window)!=0 {
@@ -269,8 +270,8 @@ impl Host {
             SetWindowPos(self.window,null_mut(),next.left,next.top,next.right-next.left,next.bottom-next.top,SWP_NOZORDER|SWP_NOACTIVATE);}
     }
     unsafe fn layout(&self) {
-        if IsIconic(self.window) != 0 { return; }
         self.apply_limits();
+        if IsIconic(self.window) != 0 { return; }
         let mut rect: RECT = zeroed(); GetClientRect(self.window, &mut rect);
         if let Some(view) = &self.view {
             if let Ok(view) = hwnd(&view.id) {if GetParent(view)==self.window {

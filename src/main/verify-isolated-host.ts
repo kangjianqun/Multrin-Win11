@@ -25,7 +25,11 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     if(!toolbarReady)await pause(30);
   }
   assert(toolbarReady);host.nativeWindow.show();host.nativeWindow.focus();
-  writeFileSync(`${resultFile}.view`,JSON.stringify({id:viewHandle,pid:process.pid}));
+  const drag=await host.webContents.executeJavaScript(`(()=>{const e=document.querySelector('[aria-label="移动主窗口"]'),r=e.getBoundingClientRect();return{x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio};})()`);
+  const beforeDrag=addon.inspectChildWindow(viewHandle);
+  assert.equal(addon.hostedFrameHit(viewHandle,Math.round(beforeDrag.clientX+drag.x),Math.round(beforeDrag.clientY+drag.y)),2,
+    `six-dot region is not a native caption: ${JSON.stringify(drag)}`);
+  writeFileSync(`${resultFile}.view`,JSON.stringify({id:viewHandle,pid:process.pid,drag}));
   await until(()=>existsSync(`${resultFile}.go`),'supervisor did not check the empty native drag handle');
   const originalView=addon.inspectChildWindow(viewHandle);
   const request=NativeHost.prototype.request;

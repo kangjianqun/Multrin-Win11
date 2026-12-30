@@ -8,7 +8,7 @@ export const AttachmentErrorButton = styled.button`
 
 
 export const StyledToolbar = styled.div`
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
   position: relative;
   z-index: 100;
   display: flex;

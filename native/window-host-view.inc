@@ -75,7 +75,8 @@ Napi::Boolean multrinDetachHostView(const Napi::CallbackInfo& info) {
 
 Napi::Number multrinHostedFrameHit(const Napi::CallbackInfo& info) {
     HWND window=multrinHwnd(info[0]);
-    if(!GetPropW(window,L"Multrin.Host.Session.v1")&&!GetPropW(window,multrinViewParent))return Napi::Number::New(info.Env(),0);
+    DWORD pid=0;GetWindowThreadProcessId(window,&pid);
+    if(pid!=GetCurrentProcessId()&&!GetPropW(window,L"Multrin.Host.Session.v1")&&!GetPropW(window,multrinViewParent))return Napi::Number::New(info.Env(),0);
     const auto point=MAKELPARAM(info[1].As<Napi::Number>().Int32Value(),info[2].As<Napi::Number>().Int32Value());DWORD_PTR result=0;
     if(!SendMessageTimeoutW(window,WM_NCHITTEST,0,point,SMTO_ABORTIFHUNG|SMTO_BLOCK,200,&result))return Napi::Number::New(info.Env(),0);
     return Napi::Number::New(info.Env(),static_cast<INT_PTR>(result));
