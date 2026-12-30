@@ -1,6 +1,6 @@
 # 技术栈迁移进度
 
-**.15 发布后的源码修复（未打包）**：已加入按目标软件 DPI context 创建容器的 MIXED DPI 承载，修复同屏软件因 DPI 模式不同被拒绝的问题。[Windows 检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)通过 160 项回归与不同 DPI 进程的实际嵌入／恢复检查，详情见 [实验说明](CHILD-EMBEDDING.md)。当前安装包仍为下面的 .15，不包含这项修复。
+**1.3.1-win11.16 测试安装版构建中**：已加入按目标软件 DPI context 创建容器的 MIXED DPI 承载，修复同屏软件因 DPI 模式不同被拒绝的问题。[Windows 检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)通过 160 项回归与不同 DPI 进程的实际嵌入／恢复检查，详情见 [实验说明](CHILD-EMBEDDING.md)。本次已获准生成包含该修复的安装版，完成所有检查后更新下载地址。
 
 **1.3.1-win11.15 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。包含独立原生承载的 [真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)、工具栏修复及标签选中状态同步修复。160 项回归、2 项界面检查、两组各 3 项 Rust 测试、NSIS 打包与打包后实际主入口／窗口恢复全部通过。源码提交：`cd97d545d92423d27a3a320833c5d1c4013c6996`。
 

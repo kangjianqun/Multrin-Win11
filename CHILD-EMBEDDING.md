@@ -2,7 +2,7 @@
 
 独立原生承载已包含在 **1.3.1-win11.15 测试安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416/artifacts/18208397347) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52672742416)。源码、原生程序与打包后真实应用检查均通过。旧版 win11.14 不包含此入口。实验开关默认关闭，原有兼容模式仍为默认模式。
 
-## 后续源码修复：混合 DPI（尚未打包）
+## 混合 DPI 修复（win11.16 构建中）
 
 已发布 win11.15 要求软件与顶层承载窗口的 DPI context 相同，即使在同一屏幕上，不同软件也可能因声明的 DPI 模式不同而被拒绝。这是模式检查，不是比较两块屏幕或缩放百分比。
 
@@ -12,7 +12,7 @@
 
 [本次 Windows 源码检查](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52689319809)，提交 `fe62e8889a9879f58ff8ee325ac37fc916ffa2ed`：160 项回归与所有原有检查通过。实际独立进程分别使用 unaware + system、per-monitor + unaware-gdi 两组窗口，同一宿主中验证布局、缩放／最大化、切换、老板键、正常退出及实际结束 Electron 后的恢复。原有 Electron 窗口继续覆盖 per-monitor-v2；额外核对软件进程、同进程未拖入的窗口及新弹窗，DPI 状态均保持原样。
 
-新增 `multrin-dpi-probe.exe` 仅供自动检查使用，不加入安装资源。现有 .15 安装包不会随源码更新而变化；本轮未生成安装包。Windows Server 自动检查不能代替真实软件、125%／150% 显示缩放及多屏移动的 Win11 实测。
+新增 `multrin-dpi-probe.exe` 仅供自动检查使用，不加入安装资源。本次已获准构建 win11.16 安装版，正在运行构建与打包后检查；旧版 .15 不包含此修复。Windows Server 自动检查不能代替真实软件、125%／150% 显示缩放及多屏移动的 Win11 实测。
 
 ## 使用与模式切换
 
