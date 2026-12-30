@@ -1,14 +1,14 @@
 # 技术栈迁移进度
 
-**当前：1.3.1-win11.18 安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52707946929/artifacts/18223501949) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52707946929)。修复原生界面拖动与几何约束、初始化并发／中断回滚、首次最大化还原及初始化期间老板键；补读游戏仅交互／仅横向纵向的尺寸上限。通信中断后不抢先销毁活着的界面。
+**当前：1.3.1-win11.19 安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52723285174/artifacts/18228754907) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52723285174)。新增主窗口尺寸上限联动、保留客户区坐标及同步六点拖动区域。修复原生界面拖动与几何约束、初始化并发／中断回滚、首次最大化还原及初始化期间老板键；补读游戏仅交互／仅横向纵向的尺寸上限。通信中断后不抢先销毁活着的界面。
 
-157 项 JavaScript 回归、2 项界面依赖检查、11 项原生承载／布局测试及 3 项只读服务测试、类型／编译、NSIS 打包与源码／打包后的真实窗口检查全部通过。构建源码：`aa66436a26463580cfeb161ab4504ee795c7b22d`。仅交付 Multrin.exe 安装版，兼容性边界见 [嵌入说明](CHILD-EMBEDDING.md)。
+158 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试、类型／编译、NSIS 打包与源码／打包后的真实窗口检查全部通过。构建源码：`ba51dc2e8affab2b47b98ab8fdcd021cac0ceecc`。仅交付 Multrin.exe 安装版，兼容性边界见 [嵌入说明](CHILD-EMBEDDING.md)。
 
 以下为此前版本记录。
 
 **1.3.1-win11.17 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001/artifacts/18219383864) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52700513001)。只保留 NativeWindowDriver 与独立 Rust window-host 的子窗口嵌入，移除模式开关、旧独立窗口收纳和透明停放；历史数据恢复能力保留。
 
-本版统一原生非客户区、边缘命中与最大化工作区，消除重复标题栏；按软件客户区及尺寸范围居中／滚动布局。156 项 JavaScript 回归、2 项界面检查、11 项原生承载／布局测试及 3 项只读服务测试通过，源码与打包后实际窗口检查全部通过。源码：`06034fa515a8db4c52516c10733769e8c32db63d`。详见 [当前嵌入说明](CHILD-EMBEDDING.md)。
+本版统一原生非客户区、边缘命中与最大化工作区，消除重复标题栏；按软件客户区及尺寸范围居中／滚动布局。156 项 JavaScript 回归、2 项界面检查、13 项原生承载／布局测试及 3 项只读服务测试通过，源码与打包后实际窗口检查全部通过。源码：`06034fa515a8db4c52516c10733769e8c32db63d`。详见 [当前嵌入说明](CHILD-EMBEDDING.md)。
 
 以下为 .16 及更早迁移基线，描述当时的实验开关和旧后端，不代表当前可选模式。
 
