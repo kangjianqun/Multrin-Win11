@@ -1,9 +1,11 @@
 # Multrin Win11 修改版
 
 基于 [sentialx/multrin](https://github.com/sentialx/multrin)，保留上游 GPL-3.0 许可与作者信息。
-“允许拖入窗口”开关位于右上角 ⋯ 菜单中，默认关闭；本轮同时修复拖入事件状态异常，实际 Windows 兼容性仍待验证。
+“允许拖入窗口”开关位于右上角 ⋯ 菜单中，默认关闭。支持 Ctrl+1～Ctrl+9 直接选签、单独隐藏标签和自定义老板键；一标签一个软件主窗口。
 
 ## 下载 Windows 安装包
+
+最新版本 **1.3.1-win11.14**：[下载安装版](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [自动检查与构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。下载 ZIP 后解压运行 **Multrin.exe**。Windows 自动检查通过，第三方软件和游戏仍需 Win11 实机验证。
 
 1. 打开本仓库的 **Actions** 页面，选择 **Build Windows installer**。
 2. 打开最近一次成功（绿色）的构建。

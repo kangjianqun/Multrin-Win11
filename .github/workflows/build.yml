@@ -1,9 +1,6 @@
 name: Build Windows installer
 
 on:
-  push:
-    branches: ['build/win11.14']
-    paths: ['.github/build-request.json']
   workflow_dispatch:
     inputs:
       installer:
@@ -90,19 +87,19 @@ jobs:
         run: node scripts/test-installed-app.cjs --source
 
       - name: Build Windows x64 installer
-        if: github.event_name == 'push' || inputs.installer
+        if: inputs.installer
         run: npm run package-win-local
 
       - name: Check packaged recovery watchdog
-        if: github.event_name == 'push' || inputs.installer
+        if: inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
 
       - name: Check packaged application entry and actual visibility
-        if: github.event_name == 'push' || inputs.installer
+        if: inputs.installer
         run: node scripts/test-installed-app.cjs
 
       - name: Upload Windows downloads
-        if: github.event_name == 'push' || inputs.installer
+        if: inputs.installer
         uses: actions/upload-artifact@v7
         with:
           name: Multrin-Win11-x64
@@ -112,7 +109,7 @@ jobs:
           retention-days: 14
 
       - name: Write download instructions
-        if: github.event_name == 'push' || inputs.installer
+        if: inputs.installer
         shell: pwsh
         run: |
           @'

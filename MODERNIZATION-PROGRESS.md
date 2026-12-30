@@ -1,14 +1,14 @@
 # 技术栈迁移进度
 
-迁移源码已获准进行 Windows 自动检查，并在通过后构建 1.3.1-win11.14 安装版。当前发布版仍为 1.3.1-win11.13；构建成功后更新结果。原有 Ctrl+1～Ctrl+9 修改保留。
+**1.3.1-win11.14 已通过 Windows 自动检查并构建安装版**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。安装文件为 Multrin.exe，未提供便携版。构建源码提交：`bab1d7bf4d268c677472bb6ec816defdc0d6ec91`。
 
 | 阶段 | 本轮落地 | 验证与剩余工作 |
 | --- | --- | --- |
 | 0：遗留清理 | 删除无引用组件、图标、旧更新链、Mac/Linux 打包分支及 Webpack 配置 | 既有回归保留；只保留 Windows x64 安装目标和现有 appId、用户目录、文件名 |
 | 1：窗口控制边界 | ProcessWindow 改为组合 WindowDriver；旧原生调用封装在 LegacyWindowDriver；共享命令、窗口身份、恢复类型 | 原有执行器取消、排队、超时、接入前恢复记录语义保留；接入／布局仍有同步调用，尚未全部迁出主进程 |
-| 2：独立 Win32 服务 | Rust 原型、JSON Lines 协议、会话／序号、字符串句柄、PID+创建时间校验、物理坐标查询、WinEvent 消息循环；Node 客户端有队列和超时上限 | 3 项 Rust 测试、Windows x64 目标类型检查及客户端协议回归通过；原型只读，未接替默认后端；Windows 事件实测待运行 |
-| 3：界面通信 | preload/contextBridge、异步初始化、命令白名单、主页面／发送者／标签归属校验；原生菜单留在主进程；renderer 移除 remote、同步 IPC 和 Node 访问 | 新桥接测试通过；BrowserWindow 改为组合封装，主窗口与菜单都开启隔离和 sandbox；实际 Windows 录制界面仍需验证 |
-| 4：运行时和构建 | Electron 45.8.2、Node 24、npm 12.2.3、electron-vite/Vite、TS 5.9；统一 package-lock.json；移除 Yarn 锁；Windows 手动工作流支持只验证代码、不出安装包 | 完整类型检查、三个构建目标编译通过；现代 Electron 下的 Windows 原生加载、打包路径和恢复监护尚未实测 |
+| 2：独立 Win32 服务 | Rust 原型、JSON Lines 协议、会话／序号、字符串句柄、PID+创建时间校验、物理坐标查询、WinEvent 消息循环；Node 客户端有队列和超时上限 | Rust 测试、Windows x64 类型检查和客户端协议回归通过；Windows 只读探针通过身份、物理坐标及跨进程标题事件检查；原型仍未接替默认后端 |
+| 3：界面通信 | preload/contextBridge、异步初始化、命令白名单、主页面／发送者／标签归属校验；原生菜单留在主进程；renderer 移除 remote、同步 IPC 和 Node 访问 | 新桥接测试通过；BrowserWindow 改为组合封装，主窗口与菜单都开启隔离和 sandbox；实际 Windows 录制界面与打包后主入口检查通过 |
+| 4：运行时和构建 | Electron 45.8.2、Node 24、npm 12.2.3、electron-vite/Vite、TS 5.9；统一 package-lock.json；移除 Yarn 锁；Windows 手动工作流支持只验证代码、不出安装包 | 完整类型检查、三个构建目标编译通过；现代 Electron 下的 Windows 原生加载、辅助程序路径、NSIS 打包及打包后恢复监护检查通过 |
 | 5：界面组件 | React 19 createRoot、MobX 6 显式初始化、styled-components 6 及 transient props、自有窗口按钮、现代 GSAP；关闭重排改单次延迟 | 真实依赖的状态响应、数字选签、隐藏过滤、两种主题渲染通过；实际拖动、焦点、视觉效果待 Win11 验证 |
 
 ## 额外修正
@@ -21,17 +21,23 @@
 
 ## 本地验证
 
-- `npm test`：13 组、124 项回归检查通过（包含跨进程执行器／恢复、窗口切换、录制、桥接边界与服务协议）。
+- `npm test`：14 组、130 项回归检查通过（包含跨进程执行器／恢复、窗口切换、录制、桥接边界与服务协议）。
 - `npm run test:renderer`：2 项实际 React/MobX/styled-components 运行和服务端渲染检查通过；不是浏览器交互或 Windows 实机测试。
 - `npm run typecheck`：完整依赖类型检查通过。
-- `npm run build`：main、preload 和 app/menu renderer 编译通过；这是代码编译验证，没有运行 electron-builder 或生成安装包。
+- `npm run build`：main、preload 和 app/menu renderer 编译通过；本地只做编译验证；后续已在 Windows Actions 完成 NSIS 安装包及打包后检查。
 - Rust：`cargo test --locked` 3 项通过；`cargo check --locked --target x86_64-pc-windows-msvc` 通过，没有据此宣称已运行 Windows 程序。
-- 当前电脑为 macOS；使用未受应用库校验限制的本地 Node 24 执行 Vite 检查。GitHub 的 Windows 工作流已调整，但本轮没有执行。
+- 本地为 macOS；Windows 验证在 GitHub Windows Server 2022 x64 上运行。真实第三方软件、Win11 外观和实际硬件仍需人工验收。
 
-## 下一道验证关卡
+## 本次 Windows 构建验证
 
-Windows 手动工作流取消 `installer` 勾选，可以只运行回归、原生加载、窗口和只读服务探针，不生成安装包。只有用户明确要求构建时才勾选安装版；发布构建仍检查打包后的真实主入口与恢复进程。
+- 先运行所有源码／原生检查及真实应用入口，全部通过才进入 NSIS 打包；随后运行打包后恢复监护和实际主入口检查，通过后才上传安装包。
+- 真实入口包括：3 次宿主显隐循环、按键录制保存和取消、接入 2 个探针窗口、标签切换、数字选签、隐藏标签过滤、带子窗口的 2 次整组显隐循环。
+- 自动检查发现窗口销毁后的轮询异常，已增加 closed 清理及所有相关延迟回调的关闭保护，并补充回归。关闭中取消拖入候选，避免释放阶段接入新窗口。
+- 启动入口先安装诊断错误捕获，再加载原生依赖；主进程兼容 Electron 已就绪的情况，避免漏接 ready 事件。
+- 一次性构建请求完成后移除；后续常规推送不自动生成安装包，仍仅在用户明确要求后构建。
 
-必须再验证：第三方软件和有边框游戏、权限匹配／不匹配、混合 DPI／负坐标、多次整组隐藏／还原、Alt+Tab 和任务栏计数、无响应窗口、宿主意外退出后的独立恢复。Windows 验证通过前不启用新服务的写操作，不把 SetParent 当作本轮已完成的嵌入方案；100ms 存活／标题核对及顶部 42px 拖动回退暂保留。
+## 仍需 Win11 实机验收
+
+具体第三方软件和有边框游戏、权限匹配／不匹配、混合 DPI／负坐标、Alt+Tab 和任务栏视觉计数、长期循环显隐及实际输入焦点。只读 Win32 原型未增加写操作，SetParent 子控件嵌入未启用；100ms 存活／标题核对与顶部 42px 拖动回退暂保留。
 
 旧版源码快照在忽略目录 `work/modernization-baseline`，仅供对照，不参与安装包。

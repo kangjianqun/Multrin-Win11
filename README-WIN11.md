@@ -8,7 +8,7 @@
 
 - 在右上角 **⋯ → 允许拖入窗口** 开启接入。每次启动默认关闭；关闭后仍可移动和调整已收纳窗口。
 - 主窗口可以调整大小；右侧六点拖动区用于移动 Multrin，标签可拖动排序。
-- 下一个标签：**Ctrl+Tab**；上一个标签：**Ctrl+Shift+Tab**。源码另支持 **Ctrl+1～Ctrl+9** 选择第 1～9 个可见标签，尚未发布。
+- 下一个标签：**Ctrl+Tab**；上一个标签：**Ctrl+Shift+Tab**。支持 **Ctrl+1～Ctrl+9** 选择第 1～9 个可见标签。
 - 标签右键菜单可以单独隐藏标签；其他标签照常切换。通过 **⋯ → 隐藏的标签** 恢复。
 - **老板键设置**通过录制按键修改，初始值是 **Ctrl+L**。快捷键冲突时保留原设置。
 - 老板键和 **隐藏到托盘**使用统一的整组隐藏／还原流程；正常标签切换使用独立路径。
@@ -18,15 +18,17 @@
 
 ## 本轮代码与构建
 
-**源码新增，尚未构建**：Ctrl+1～Ctrl+9 按当前可见标签从左到右直接切换第 1～9 个；隐藏／正在关闭标签不参与编号，排序后编号更新，没有对应标签则不操作。数字快捷键仅在 Multrin 或已收纳窗口活动时接管；最小化或整组隐藏时释放。Ctrl+1～Ctrl+9 保留给标签切换，不能同时配置为老板键。当前已发布的 1.3.1-win11.13 不包含这项新增功能。
+**1.3.1-win11.14 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
 
-**1.3.1-win11.13 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52206607537/artifacts/18014821240) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52206607537)。解压 GitHub artifact 后运行 Multrin.exe。主要清理单窗口标签中遗留的分屏结构，修复设置写入队列、录制清理、关闭后的辅助进程队列和隐藏期间的标签选择，并移除滚动条的空闲逐帧更新。
+本版包含 Ctrl+1～Ctrl+9：按当前可见标签从左到右直接选择第 1～9 个，隐藏／正在关闭的标签不参与编号，Ctrl+9 是第九个；这些组合保留给标签切换，不能同时配置为老板键。
+
+完成窗口接口、受控 preload、异步 IPC、新运行时与界面依赖迁移。自动检查中还修复了原生窗口销毁后轮询访问失效对象，以及关闭过程中的延迟回调和待提交拖入问题。独立 Win32 服务仍是只读原型，默认窗口后端保持旧适配器。
 
 详细的问题、修改和仍需处理的路径见 [CODE-REVIEW.md](CODE-REVIEW.md)，旧组件及替代方案见 [技术栈审计](MODERNIZATION-AUDIT.md)，历史变更见 [CHANGELOG-WIN11.md](CHANGELOG-WIN11.md)。
 
-本轮已完成窗口接口、受控 preload、异步 IPC、新运行时与构建配置及界面依赖的源码迁移。独立 Win32 服务目前是只读原型，默认仍使用旧窗口后端。完整进度、保留路径和验证边界见 [MODERNIZATION-PROGRESS.md](MODERNIZATION-PROGRESS.md)。
+Windows Actions 通过 14 组共 130 项回归、2 项真实界面依赖检查、完整类型检查和代码编译；3 项 Rust 测试及只读服务的身份／物理坐标／跨进程事件探针通过。原生模块重建／加载、跨进程与无响应窗口、源码真实入口、NSIS 打包、打包后恢复监护和实际主入口均通过。
 
-本地通过 124 项回归、2 项真实界面依赖检查、完整类型检查、代码编译、3 项 Rust 测试及 Windows 目标类型检查。本轮未运行 Windows 原生程序，也没有生成安装包。上一个 .13 安装版的 Windows CI 结果只代表旧运行时，不作为迁移版验收结果。
+真实入口检查覆盖按键录制、标签接入／切换、数字选签与隐藏过滤，以及收纳子窗口后的整组隐藏／还原。这些检查运行于 GitHub Windows Server 2022，不能代替具体游戏及 Win11 桌面的人工验收；完整迁移边界见 [MODERNIZATION-PROGRESS.md](MODERNIZATION-PROGRESS.md)。
 
 ## 本地检查与构建
 
