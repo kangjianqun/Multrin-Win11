@@ -5,13 +5,59 @@ fn main() {}
 #[cfg(windows)]
 fn main() { unsafe {
     use std::{io::{self, BufRead, Write}, mem::zeroed, ptr::{null, null_mut}};
-    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT, POINT}, Graphics::Gdi::{ClientToScreen,ScreenToClient},
+    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, RECT, POINT}, Graphics::Gdi::{ClientToScreen,ScreenToClient,BeginPaint,EndPaint,FillRect,GetSysColorBrush,InvalidateRect,PAINTSTRUCT,COLOR_WINDOW,COLOR_HIGHLIGHT},
         System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId}},
         UI::{HiDpi::*, WindowsAndMessaging::*, Input::KeyboardAndMouse::*}};
     fn wide(value:&str)->Vec<u16>{value.encode_utf16().chain(Some(0)).collect()}
     static SIZING:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
     static INSETS:std::sync::Mutex<Vec<(usize,i32,i32)>>=std::sync::Mutex::new(Vec::new());
+    use std::sync::atomic::{AtomicBool,AtomicUsize,Ordering};
+    static INPUT_MODE:AtomicBool=AtomicBool::new(false);
+    static SOFT_CURSOR:AtomicBool=AtomicBool::new(false);
+    static ACTIVE:AtomicBool=AtomicBool::new(false);
+    static ROOT:AtomicUsize=AtomicUsize::new(0);
+    static KEYS:AtomicUsize=AtomicUsize::new(0);
+    static LAST_KEY:AtomicUsize=AtomicUsize::new(0);
+    static FRAMES:AtomicUsize=AtomicUsize::new(0);
+    unsafe fn report_input(window:HWND) {
+        let mut cursor:CURSORINFO=zeroed();cursor.cbSize=std::mem::size_of::<CURSORINFO>() as u32;GetCursorInfo(&mut cursor);
+        println!("{}",serde_json::json!({"event":"input-state","active":ACTIVE.load(Ordering::Relaxed),
+            "focused":GetFocus()==window||IsChild(window,GetFocus())!=0,"foreground":GetForegroundWindow() as usize,
+            "keyCount":KEYS.load(Ordering::Relaxed),"lastKey":LAST_KEY.load(Ordering::Relaxed),"frames":FRAMES.load(Ordering::Relaxed),
+            "cursor":cursor.hCursor as usize,"cursorShown":cursor.flags&CURSOR_SHOWING!=0,
+            "cross":LoadCursorW(null_mut(),IDC_CROSS) as usize}));io::stdout().flush().unwrap();
+    }
+    unsafe fn physical_pointer(x:i32,y:i32) {
+        let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;
+        event.Anonymous.mi.dx=(((x-GetSystemMetrics(SM_XVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CXVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+        event.Anonymous.mi.dy=(((y-GetSystemMetrics(SM_YVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CYVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+        event.Anonymous.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+        assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+    }
     unsafe extern "system" fn procedure(window:HWND,message:u32,w:WPARAM,l:LPARAM)->LRESULT{
+        if message==WM_ACTIVATEAPP{ACTIVE.store(w!=0,Ordering::Relaxed);}
+        if INPUT_MODE.load(Ordering::Relaxed)&&window as usize==ROOT.load(Ordering::Relaxed) {
+            if message==WM_KEYDOWN {
+                LAST_KEY.store(w,Ordering::Relaxed);KEYS.fetch_add(1,Ordering::Relaxed);return 0;
+            }
+            if message==WM_SETCURSOR&&(l as u32&0xffff)==HTCLIENT {
+                // Reproduce a legacy child which lets parents answer first.
+                // The host arrow must not override this software cursor.
+                let parent=GetParent(window);
+                if !parent.is_null()&&SendMessageW(parent,message,w,l)!=0{return 1;}
+                SetCursor(if SOFT_CURSOR.load(Ordering::Relaxed){null_mut()}else{LoadCursorW(null_mut(),IDC_CROSS)});return 1;
+            }
+            if message==WM_TIMER {
+                if ACTIVE.load(Ordering::Relaxed)&&IsWindowVisible(window)!=0 {
+                    FRAMES.fetch_add(1,Ordering::Relaxed);InvalidateRect(window,null(),0);
+                }return 0;
+            }
+            if message==WM_PAINT {
+                let mut paint:PAINTSTRUCT=zeroed();let dc=BeginPaint(window,&mut paint);let mut client:RECT=zeroed();GetClientRect(window,&mut client);
+                FillRect(dc,&client,GetSysColorBrush(COLOR_WINDOW));let x=(FRAMES.load(Ordering::Relaxed)%200) as i32;
+                let block=RECT{left:x,top:80,right:x+24,bottom:104};FillRect(dc,&block,GetSysColorBrush(COLOR_HIGHLIGHT));EndPaint(window,&paint);return 0;
+            }
+        }
         let sizing=SIZING.load(std::sync::atomic::Ordering::Relaxed);
         if message==WM_SIZING && (sizing==3||(sizing==4&&(w==WMSZ_RIGHT as usize||w==WMSZ_BOTTOM as usize))) {
             // A game-like window whose limits live ONLY in the mouse resize
@@ -74,6 +120,7 @@ fn main() { unsafe {
         INSETS.lock().unwrap().push((window as usize,origin.x-outer.left,origin.y-outer.top));window
     };
     let root=create(null_mut(),"DPI software probe");
+    ROOT.store(root as usize,Ordering::Relaxed);
     let sentinel=create(null_mut(),"Unmanaged DPI sentinel");
     let thread=GetCurrentThreadId();let mut message=zeroed();PeekMessageW(&mut message,null_mut(),0,0,PM_NOREMOVE);
     send(root,sentinel,&mode);
@@ -89,6 +136,14 @@ fn main() { unsafe {
                     PostThreadMessageW(thread,WM_APP+3,target as usize,(((x as u64)<<32)|y as u64) as isize);
                 }
                 else if line.contains("resize-root"){PostThreadMessageW(thread,WM_APP+4,0,0);}
+                else if line.contains("input-state"){PostThreadMessageW(thread,WM_APP+5,0,0);}
+                else if line.contains("input-mode"){PostThreadMessageW(thread,WM_APP+6,0,0);}
+                else if line.contains("type-key"){PostThreadMessageW(thread,WM_APP+7,0,0);}
+                else if line.contains("focus-host"){PostThreadMessageW(thread,WM_APP+8,0,0);}
+                else if line.contains("focus-other"){PostThreadMessageW(thread,WM_APP+9,0,0);}
+                else if line.contains("cursor-soft"){PostThreadMessageW(thread,WM_APP+10,1,0);}
+                else if line.contains("cursor-cross"){PostThreadMessageW(thread,WM_APP+10,0,0);}
+                else if line.contains("click-toolbar"){PostThreadMessageW(thread,WM_APP+11,0,0);}
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -98,15 +153,38 @@ fn main() { unsafe {
         if message.message==WM_APP+1 {
             let dialog=create(root,"New DPI owned dialog");send(dialog,sentinel,&mode);continue;
         }
-        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 {
+        if message.message==WM_APP+5{report_input(root);continue;}
+        if message.message==WM_APP+6{INPUT_MODE.store(true,Ordering::Relaxed);SOFT_CURSOR.store(true,Ordering::Relaxed);SetTimer(root,1,16,None);report_input(root);continue;}
+        if (WM_APP+7..=WM_APP+10).contains(&message.message) {
+            let kind=message.message;
+            if kind==WM_APP+8{let host=GetAncestor(root,GA_ROOT);SetForegroundWindow(host);SetFocus(host);}
+            if kind==WM_APP+9{SetWindowPos(sentinel,null_mut(),20,600,180,120,SWP_NOZORDER|SWP_NOACTIVATE);SetForegroundWindow(sentinel);SetFocus(sentinel);}
+            let mut cursor_point:POINT=POINT{x:24,y:36};
+            if kind==WM_APP+10 {
+                SOFT_CURSOR.store(message.wParam!=0,Ordering::Relaxed);ClientToScreen(root,&mut cursor_point);LogicalToPhysicalPointForPerMonitorDPI(root,&mut cursor_point);
+            }
+            std::thread::spawn(move||{
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                if kind==WM_APP+7 {
+                    let mut event:INPUT=zeroed();event.r#type=INPUT_KEYBOARD;event.Anonymous.ki.wVk=VK_RIGHT;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                    std::thread::sleep(std::time::Duration::from_millis(80));event.Anonymous.ki.dwFlags=KEYEVENTF_KEYUP;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                }
+                if kind==WM_APP+10{physical_pointer(cursor_point.x+2,cursor_point.y+2);std::thread::sleep(std::time::Duration::from_millis(80));physical_pointer(cursor_point.x,cursor_point.y);}
+                std::thread::sleep(std::time::Duration::from_millis(250));PostThreadMessageW(thread,WM_APP+5,0,0);
+            });continue;
+        }
+        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 || message.message==WM_APP+11 {
+            let caption=message.message==WM_APP+3||message.message==WM_APP+11;
             let resizing=message.message==WM_APP+4;let drag=message.message==WM_APP+3||resizing;
             // This is a disposable CI probe, never user software. Inject real
             // input so OS hit-testing and client/screen conversion are tested.
-            let previous=SetThreadDpiAwarenessContext(if drag{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}else{GetWindowDpiAwarenessContext(root)});
-            let target=if drag{if message.wParam!=0{message.wParam as HWND}else{GetAncestor(root,GA_ROOT)}}else{root};
+            let previous=SetThreadDpiAwarenessContext(if drag||caption{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}else{GetWindowDpiAwarenessContext(root)});
+            let target=if drag||caption{if message.wParam!=0{message.wParam as HWND}else{GetAncestor(root,GA_ROOT)}}else{root};
             let mut client:RECT=zeroed();GetClientRect(target,&mut client);
             let dpi=GetDpiForWindow(target).max(96) as i32;
-            let mut point=if drag{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
+            let mut point=if drag||caption{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
             if drag&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
             if resizing{
                 let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);
@@ -119,7 +197,7 @@ fn main() { unsafe {
                 point=POINT{x:rect.right-bx,y:rect.bottom-by};ScreenToClient(target,&mut point);
             }
             ClientToScreen(target,&mut point);
-            if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
+            if !drag&&!caption{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
             let focus_point=if drag&&message.wParam!=0{let mut p=POINT{x:20,y:17};ClientToScreen(target,&mut p);Some(p)}else{None};
             SetThreadDpiAwarenessContext(previous);
             let target_id=target as usize;
@@ -147,7 +225,7 @@ fn main() { unsafe {
                 if drag{for step in 1..=8{move_pointer(point.x+step*if resizing{512}else{12},point.y+step*if resizing{512}else{6});std::thread::sleep(std::time::Duration::from_millis(60));}}
                 button(MOUSEEVENTF_LEFTUP);
                 std::thread::sleep(std::time::Duration::from_millis(150));
-                if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"},
+                if drag||caption{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else if drag{"drag-complete"}else{"focus-complete"},
                     "target":target_id,"hitRoot":hit,"hitWindow":hit_window,"x":point.x,"y":point.y}));io::stdout().flush().unwrap();}
             });
             continue;

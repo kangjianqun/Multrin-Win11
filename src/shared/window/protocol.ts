@@ -51,6 +51,7 @@ export interface RecoveryWindow extends WindowIdentity {
 export type WindowCommand =
   | { type: 'capture-child'; entry: RecoveryWindow }
   | { type: 'attach-child' | 'layout-child'; entry: RecoveryWindow }
+  | { type: 'focus-child'; entry: RecoveryWindow }
   | { type: 'collect'; entry: WindowIdentity & { host?: number } }
   | { type: 'activate'; entry: WindowIdentity; family?: RecoveryWindow[] }
   | { type: 'visibility'; entry: WindowIdentity; family?: RecoveryWindow[];

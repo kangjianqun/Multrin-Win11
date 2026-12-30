@@ -5,7 +5,7 @@ use windows_sys::Win32::{Foundation::{CloseHandle, GetLastError, ERROR_INVALID_P
         CreateRectRgn,CombineRgn,DeleteObject,SetWindowRgn,RGN_OR},
     System::{LibraryLoader::GetModuleHandleW, Threading::{GetCurrentProcessId, GetCurrentThreadId,
         GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE}},
-    UI::{Controls::{ShowScrollBar,SetScrollInfo},HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,GetSystemMetricsForDpi,
+    UI::{Controls::{ShowScrollBar,SetScrollInfo},Input::KeyboardAndMouse::{GetFocus,IsWindowEnabled},HiDpi::{GetDpiForWindow, GetWindowDpiAwarenessContext, GetAwarenessFromDpiAwarenessContext,GetSystemMetricsForDpi,
         SetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         SetThreadDpiHostingBehavior, GetWindowDpiHostingBehavior, AreDpiAwarenessContextsEqual,
         DPI_HOSTING_BEHAVIOR_MIXED, DPI_HOSTING_BEHAVIOR_INVALID}, WindowsAndMessaging::*}};
@@ -14,6 +14,8 @@ use std::os::windows::process::CommandExt;
 const WAKE: u32 = WM_APP + 91;
 const CHANGED: u32 = WM_APP + 92;
 const SURFACE_SCROLL:u32=WM_APP+93;
+const INPUT_CHANGED:u32=WM_APP+94;
+const FOCUS_SELECTED:u32=WM_APP+95;
 const HOST_TAG: &str = "Multrin.Host.Session.v1";
 const SURFACE_TAG: &str = "Multrin.Surface.Session.v1";
 const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
@@ -81,8 +83,21 @@ unsafe fn state(window: HWND) -> Value {
 }
 struct Surface {
     window: HWND, token: u32, toolbar: u32, sizing:Sizing,
+    software:HWND,software_pid:u32,application_active:Cell<Option<(usize,bool)>>,
     scroll_x:Cell<i32>,scroll_y:Cell<i32>,sequence:Cell<usize>,last_plan:RefCell<Option<layout::Plan>>,
     last_clip:Cell<Option<[i32;9]>>,
+    last_scroll:Cell<Option<[i32;8]>>,
+}
+unsafe fn child_cursor_message(window:HWND,source:WPARAM,detail:LPARAM)->bool {
+    // DefWindowProc asks PARENTS before the original software gets to apply
+    // its class/custom cursor. Our arrow must not win over that policy.
+    source as HWND!=window&&(detail as u32&0xffff)==HTCLIENT&&IsChild(window,source as HWND)!=0
+}
+unsafe fn attached_software(surface:&Surface)->bool {
+    let mut pid=0;
+    GetParent(surface.software)==surface.window&&
+        GetWindowThreadProcessId(surface.software,&mut pid)!=0&&pid==surface.software_pid&&
+        prop(surface.software,"Multrin.Child.Session.v1")==surface.token as usize
 }
 unsafe fn frame_border(window:HWND)->(i32,i32) {
     let dpi=GetDpiForWindow(window).max(96);let padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,dpi);
@@ -137,10 +152,14 @@ unsafe fn layout_surface(surface:&Surface) {
     GetClientRect(surface.window,&mut client);
     let plan=surface.sizing.fit(client.right,client.bottom,surface.scroll_x.get(),surface.scroll_y.get());
     surface.scroll_x.set(plan.scroll_x);surface.scroll_y.set(plan.scroll_y);
-    for (axis,size,page,pos) in [(SB_HORZ,plan.content_width,client.right,plan.scroll_x),(SB_VERT,plan.content_height,client.bottom,plan.scroll_y)] {
-        let info=SCROLLINFO{cbSize:std::mem::size_of::<SCROLLINFO>() as u32,fMask:SIF_RANGE|SIF_PAGE|SIF_POS,
-            nMin:0,nMax:size-1,nPage:page.max(1) as u32,nPos:pos,nTrackPos:0};
-        SetScrollInfo(surface.window,axis,&info,1);
+    let scroll=[plan.content_width,client.right,plan.scroll_x,plan.content_height,client.bottom,plan.scroll_y,horizontal as i32,vertical as i32];
+    if surface.last_scroll.get()!=Some(scroll) {
+        for (axis,size,page,pos) in [(SB_HORZ,plan.content_width,client.right,plan.scroll_x),(SB_VERT,plan.content_height,client.bottom,plan.scroll_y)] {
+            let info=SCROLLINFO{cbSize:std::mem::size_of::<SCROLLINFO>() as u32,fMask:SIF_RANGE|SIF_PAGE|SIF_POS,
+                nMin:0,nMax:size-1,nPage:page.max(1) as u32,nPos:pos,nTrackPos:0};
+            SetScrollInfo(surface.window,axis,&info,1);
+        }
+        surface.last_scroll.set(Some(scroll));
     }
     // Clip only our OWN surface. The external HWND keeps its frame and any
     // existing application region, preserving cached client/input offsets.
@@ -164,6 +183,7 @@ unsafe fn layout_surface(surface:&Surface) {
     if !child.is_null(){position(child,surface.window,plan.x,plan.y,plan.width,plan.height,SWP_ASYNCWINDOWPOS);}
 }
 unsafe extern "system" fn surface_proc(window:HWND,message:u32,wparam:WPARAM,lparam:LPARAM)->LRESULT {
+    if message==WM_SETCURSOR&&child_cursor_message(window,wparam,lparam){return 0;}
     if message==WM_SIZE{PostMessageW(GetParent(window),CHANGED,0,0);}
     if matches!(message,WM_HSCROLL|WM_VSCROLL|WM_MOUSEWHEEL|WM_MOUSEHWHEEL) {
         let horizontal=message==WM_HSCROLL||message==WM_MOUSEHWHEEL||(message==WM_MOUSEWHEEL&&wparam&4!=0);
@@ -201,6 +221,40 @@ struct Host {
 }
 impl Drop for Host { fn drop(&mut self) { unsafe { CloseHandle(self.parent); } } }
 impl Host {
+    unsafe fn sync_application_activation(&self) {
+        let foreground=GetForegroundWindow();let mut active_pid=0;
+        if !foreground.is_null(){GetWindowThreadProcessId(foreground,&mut active_pid);}
+        if foreground==self.window {
+            active_pid=0;
+            if !self.disconnected&&IsWindowVisible(self.window)!=0&&IsIconic(self.window)==0 {
+                if let Some(surface)=self.active.and_then(|id|self.surfaces.get(&id)) {
+                    if attached_software(surface)&&IsWindowVisible(surface.software)!=0{active_pid=surface.software_pid;}
+                }
+            }
+        }
+        for surface in self.surfaces.values() {
+            if !attached_software(surface){surface.application_active.set(None);continue;}
+            // WM_ACTIVATEAPP describes a PROCESS, not an individual tab.
+            // Never send conflicting active/inactive states to two roots in
+            // the same application. Do not broadcast to unrelated windows.
+            let active=!self.disconnected&&active_pid==surface.software_pid;
+            let next=(foreground as usize,active);let previous=surface.application_active.get();
+            let other=if active{previous.map(|value|value.0 as HWND).unwrap_or(null_mut())}else{foreground};
+            let other_thread=if other.is_null(){0}else{GetWindowThreadProcessId(other,null_mut())};
+            if previous!=Some(next)&&PostMessageW(surface.software,WM_ACTIVATEAPP,active as usize,other_thread as isize)!=0 {
+                surface.application_active.set(Some(next));
+            }
+        }
+    }
+    unsafe fn request_selected_focus(&self) {
+        if self.disconnected||GetForegroundWindow()!=self.window||GetFocus()!=self.window||IsIconic(self.window)!=0{return;}
+        if let Some(surface)=self.active.and_then(|id|self.surfaces.get(&id)) {
+            if attached_software(surface)&&IsWindowVisible(surface.software)!=0&&IsWindowEnabled(surface.software)!=0 {
+                output(json!({"version":VERSION,"session":self.session,"event":"focus-requested",
+                    "surface":(surface.window as usize).to_string(),"token":surface.token}));
+            }
+        }
+    }
     unsafe fn create(parent: Identity, recovery: Recovery, bounds: Bounds, token: u32, title: String, icon: String, session: String) -> Result<Self, &'static str> {
         if parent.process_id == 0 || parent.process_id == GetCurrentProcessId() || stamp(parent.process_id) != parent.stamp || token == 0 { return Err("invalid-parent"); }
         if !valid(&parent) { return Err("invalid-parent-window"); }
@@ -307,6 +361,7 @@ impl Host {
     }
     unsafe fn tick(&mut self) {
         if WaitForSingleObject(self.parent, 0) == 0 || self.view.as_ref().is_some_and(|view| !valid(view)) { self.seal(); }
+        self.sync_application_activation();
         self.emit_state();
         if let Some(view)=&self.view {
             if let Ok(view)=hwnd(&view.id) {if GetParent(view)==self.window {
@@ -374,6 +429,7 @@ impl Host {
                 }
                 if SetPropW(surface, wide(SURFACE_TAG).as_ptr(), token as usize as HANDLE) == 0 { DestroyWindow(surface); return Err("surface-tag-failed"); }
                 self.surfaces.insert(surface as usize, Surface {window:surface, token, toolbar,sizing,
+                    software:root_window,software_pid:root.process_id,application_active:Cell::new(None),last_scroll:Cell::new(None),
                     scroll_x:Cell::new(0),scroll_y:Cell::new(0),sequence:Cell::new(0),last_plan:RefCell::new(None),last_clip:Cell::new(None)}); self.layout();
                 Ok(json!({"surface":(surface as usize).to_string()}))
             }
@@ -393,7 +449,7 @@ impl Host {
                         if token==0||s.token!=token{return Err("invalid-surface-token");}Some(id)},
                     _=>return Err("invalid-surface-token"),
                 };
-                self.layout();Ok(state(self.window))
+                self.layout();self.sync_application_activation();Ok(state(self.window))
             }
             Command::DragRegion{region}=>{
                 if self.sealed()||[region.right,region.top,region.width,region.height].iter().any(|v|!(0..=65535).contains(v))||region.width==0||region.height==0{return Err("invalid-drag-region");}
@@ -434,6 +490,10 @@ impl Host {
 }
 unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
+        WM_SETCURSOR if child_cursor_message(window,wparam,lparam)=>return 0,
+        WM_SETFOCUS=>{PostMessageW(window,FOCUS_SELECTED,0,0);return 0;}
+        FOCUS_SELECTED=>{HOST.with(|state|{if let Ok(state)=state.try_borrow(){if let Some(host)=state.as_ref(){host.request_selected_focus();}}});return 0;}
+        WM_ACTIVATE|WM_ACTIVATEAPP=>{PostMessageW(window,INPUT_CHANGED,0,0);}
         WM_NCCALCSIZE => {
             let rect=if wparam!=0{&mut (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0]}else{&mut *(lparam as *mut RECT)};
             if IsZoomed(window)!=0 {
@@ -487,13 +547,13 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
                 } else { output(json!({"version":VERSION,"session":host.session,"event":"close-requested"})); }
             }}}); return 0;
         }
-        WM_MOVE | WM_SIZE | WM_ACTIVATE => { PostMessageW(window, CHANGED, 0, 0); }
+        WM_MOVE | WM_SIZE => { PostMessageW(window, CHANGED, 0, 0); }
         WM_DPICHANGED => {
             let rect = &*(lparam as *const RECT);
             SetWindowPos(window, null_mut(), rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
             PostMessageW(window, CHANGED, 0, 0); return 0;
         }
-        WM_TIMER | CHANGED => { HOST.with(|state| { if let Ok(mut state) = state.try_borrow_mut() { if let Some(host) = state.as_mut() {
+        WM_TIMER | CHANGED | INPUT_CHANGED => { HOST.with(|state| { if let Ok(mut state) = state.try_borrow_mut() { if let Some(host) = state.as_mut() {
             if message == CHANGED { host.layout(); } host.tick();
         }}}); return 0; }
         WM_DESTROY => { PostQuitMessage(0); return 0; }

@@ -63,7 +63,7 @@ function valid(entry, addon) {
 }
 
 async function execute(command, addon) {
-  if (!command || !['capture-child', 'attach-child', 'layout-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
+  if (!command || !['capture-child', 'attach-child', 'layout-child', 'focus-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
     throw Error('Unknown window command');
   }
   const { entry } = command;
@@ -81,6 +81,7 @@ async function execute(command, addon) {
       addon.getWindowOwner(entry.id) !== entry.embedding.surface)) throw Error('嵌入窗口身份或父窗口已改变');
   if(entry.embedding?.isolated && addon.isChildSurfaceSealed(entry.embedding.surface,entry.embedding.token))
     throw Error('独立承载正在恢复，已停止常规窗口操作');
+  if (command.type === 'focus-child') return !!entry.embedding&&addon.focusChildWindow(entry,true);
   if (command.type === 'layout-child') {
     if (!entry.embedding || !addon.layoutChildWindow(entry)) throw Error('Cannot lay out embedded window');
     return true;

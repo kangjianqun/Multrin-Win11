@@ -137,6 +137,11 @@ export class NativeHost extends EventEmitter {
         const frame = JSON.parse(line);
         if (frame.version !== 1 || frame.session !== this.session) throw new Error('独立承载会话不匹配');
         if (frame.event === 'state') { this.setState(frame.state); continue; }
+        if(frame.event==='focus-requested') {
+          const id=nativeHandle(frame.surface);
+          if(!Number.isInteger(frame.token)||frame.token<=0||frame.token>0x7fffffff)throw new Error('原生焦点请求无效');
+          this.emit('focus-requested',{id,token:frame.token});continue;
+        }
         if (['close-requested', 'recovering'].includes(frame.event)) { this.emit(frame.event); continue; }
         const pending = this.pending.get(frame.seq); if (!pending) continue;
         this.pending.delete(frame.seq); clearTimeout(pending.timer);

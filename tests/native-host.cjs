@@ -44,4 +44,11 @@ function fixture(timeout=500) {
   f.client.end();
   for(const id of ['0','-1','1.5','9007199254740993','nan'])assert.throws(()=>exported.nativeHandle(id));
   console.log('PASS native host state events handle fragmented frames and reject unsafe HWND values');
+  f=fixture();await f.client.ready;let focused;
+  f.client.on('focus-requested',surface=>{focused=surface;});
+  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'focus-requested',surface:'44',token:123})+'\n'));
+  assert.equal(focused.id,44);assert.equal(focused.token,123);
+  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'focus-requested',surface:'44',token:0})+'\n'));
+  assert.equal(f.child.ends,1);assert.equal(f.child.kills,0);
+  console.log('PASS native focus events preserve surface identity and reject invalid session tokens without ending software');
 })().catch(error=>{console.error(error);process.exitCode=1;});

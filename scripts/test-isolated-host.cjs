@@ -99,10 +99,11 @@ app.whenReady().then(async()=>{
     if(dpiPair&&!normalClose) {
       const selected=result.entries.find(entry=>addon.isWindowVisible(entry.id));
       assert(selected,'no visible software for input checks');const probe=children[roots.findIndex(root=>root.id===selected.id)];
-      const input=(action,data={})=>new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>{probe.removeListener('message',receive);reject(Error(`real input ${action} timed out`));},10000);
-        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action,...data});
+      const inputTo=(receiver,action,data={})=>new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{receiver.removeListener('message',receive);reject(Error(`real input ${action} timed out`));},10000);
+        function receive(message){clearTimeout(timer);resolve(message);}receiver.once('message',receive);receiver.send({action,...data});
       });
+      const input=(action,data={})=>inputTo(probe,action,data);
       const before=addon.inspectChildWindow(Number(nativeHost.id));
       const region=result.dragRegion;assert(region&&region.width>0);
       const captionInput=await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)});
@@ -136,6 +137,40 @@ app.whenReady().then(async()=>{
         console.log('ROOT LIMIT: physical corner dragging stopped at the selected software maximum');
       }
       console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
+
+      // This legacy game-like fixture assumes top-level activation supplies
+      // focus, delegates cursor choice to parents first, and pauses drawing
+      // when WM_ACTIVATEAPP says it is in the background.
+      await input('input-mode');
+      let game=await input('focus-host');
+      await until(async()=>{game=await input('input-state');return game.focused&&game.active;},
+        `host focus did not return to selected software: ${JSON.stringify(game)}`);
+      const beforeKeys=game.keyCount;
+      game=await input('type-key');console.log('Real keyboard handoff',JSON.stringify(game));
+      assert(game.keyCount>beforeKeys&&game.lastKey===0x27,'real Right-arrow input did not reach the selected game');
+      const soft=await input('cursor-soft');console.log('Software cursor policy',JSON.stringify(soft));
+      assert(soft.cursor===0||!soft.cursorShown,'the host arrow overrode the software cursor');
+      const cross=await input('cursor-cross');
+      assert(cross.cursorShown&&cross.cursor===cross.cross,'normal application cursor was hidden or replaced by the host arrow');
+      const beforeFrames=cross.frames;await pause(450);game=await input('input-state');
+      assert(game.active&&game.frames>=beforeFrames+2,'the embedded game-like drawing loop stayed background-throttled');
+      const other=children[roots.findIndex(root=>root.id!==selected.id)];
+      const otherRoot=roots.find(root=>root.id!==selected.id);
+      const away=await inputTo(other,'focus-other');
+      assert.equal(away.foreground,Number(otherRoot.sentinel),'test could not activate the other application');
+      await until(async()=>{game=await input('input-state');return !game.active&&!game.focused;},'software kept foreground activation after leaving Multrin');
+      const pausedFrames=game.frames;await pause(350);game=await input('input-state');
+      assert.equal(game.foreground,Number(otherRoot.sentinel),'queued child focus stole foreground from another application');
+      assert.equal(game.frames,pausedFrames,'the background drawing fixture did not pause');
+      assert.equal((await input('click-toolbar')).event,'focus-complete');
+      await until(async()=>{game=await input('input-state');return game.active&&game.focused;},'caption activation did not restore child keyboard focus');
+      const restoredKeys=game.keyCount;game=await input('type-key');assert(game.keyCount>restoredKeys);
+      const sameApp=await input('focus-other');
+      assert.equal(sameApp.foreground,Number(roots.find(root=>root.id===selected.id).sentinel));
+      assert.equal((await input('click-toolbar')).event,'focus-complete');
+      await until(async()=>{game=await input('input-state');return game.active&&game.focused;},
+        'returning from a same-process window left the selected application inactive');
+      console.log('INPUT AND ACTIVATION: physical keyboard, software/system cursors, foreground drawing and background focus isolation passed');
     }
     let dialog;
     if(!normalClose) {

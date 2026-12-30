@@ -112,8 +112,13 @@ const settle = () => new Promise(setImmediate);
   await execute({ type: 'activate', entry }, addon); assert.equal(calls.at(-1), 'focus-child');
   console.log('PASS executor shows the container before its child, hides in reverse order and focuses only the selected child');
 
+  let foregroundOnly;
+  addon.focusChildWindow=(_entry,only)=>{foregroundOnly=only;return true;};
+  assert.equal(await execute({type:'focus-child',entry},addon),true);assert.equal(foregroundOnly,true);
+  console.log('PASS native-root keyboard handoff requests child focus without permission to activate another foreground window');
+
   token = 88; calls.length = 0;
-  for (const type of ['visibility', 'layout-child', 'activate', 'collect']) {
+  for (const type of ['visibility', 'layout-child', 'focus-child', 'activate', 'collect']) {
     await assert.rejects(execute({ type, entry, visible: true }, addon), /身份/);
   }
   token = 77; parent = 123;

@@ -68,6 +68,7 @@ export class AppWindow extends DesktopWindow {
   private nativeHostStarting: Promise<NativeHost>;
   private maximizeOnFirstShow = false;
   private dragRegion: {right:number;top:number;width:number;height:number};
+  private nativeFocusPending=false;
   public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
     this.dragRegion=region;
     this.isolatedHost?.setDragRegion(region).catch(error=>windowRecovery.log(`native drag region: ${error.message}`));
@@ -385,6 +386,17 @@ export class AppWindow extends DesktopWindow {
     });
     host.on('diagnostic', message => windowRecovery.log(String(message)));
     host.on('unavailable', error => windowRecovery.log(`native host unavailable: ${error.message}`));
+    host.on('focus-requested',(surface:{id:number;token:number})=>{
+      if(this.nativeFocusPending)return;
+      const selected=this.selectedContainer,window=selected?.windows[0];
+      const current=()=>this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing&&!this.isBossHidden&&
+        !this.isSwitchingContainer&&!visibilityController?.busy&&this.selectedContainer===selected&&
+        !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
+      if(!window||!current())return;
+      this.nativeFocusPending=true;
+      window.focusIfForeground(current).catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
+        .finally(()=>{this.nativeFocusPending=false;});
+    });
     const view = this.getHandle();
     let viewAttached = false;
     const task = host.ready.then(async () => {

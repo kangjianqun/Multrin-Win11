@@ -397,12 +397,22 @@ Napi::Boolean multrinFocusChild(const Napi::CallbackInfo& info) {
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
     if (!multrinSurface(surface, token) || GetParent(hwnd) != surface || !IsWindowVisible(hwnd) ||
         reinterpret_cast<ULONG_PTR>(GetPropW(hwnd, multrinChildTag)) != token) return Napi::Boolean::New(info.Env(), false);
-    if (!SetForegroundWindow(host) && GetForegroundWindow() != host) return Napi::Boolean::New(info.Env(), false);
+    const bool foregroundOnly=info.Length()>1&&info[1].ToBoolean().Value();
+    if (foregroundOnly ? GetForegroundWindow()!=host : (!SetForegroundWindow(host)&&GetForegroundWindow()!=host))
+        return Napi::Boolean::New(info.Env(),false);
+    GUITHREADINFO before{};before.cbSize=sizeof(before);
+    if(GetGUIThreadInfo(GetWindowThreadProcessId(hwnd,NULL),&before)&&
+        (before.hwndFocus==hwnd||IsChild(hwnd,before.hwndFocus)))return Napi::Boolean::New(info.Env(),true);
     // SetParent connects host and child queues, but not this executor's
     // queue. Join only for this focus call and always undo the join.
     DWORD target = GetWindowThreadProcessId(hwnd, NULL), worker = GetCurrentThreadId();
     MSG message{}; PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
     if (!AttachThreadInput(worker, target, TRUE)) return Napi::Boolean::New(info.Env(), false);
+    // The queued native-root request must not reactivate Multrin after the
+    // user has switched to another app or opened an owned modal dialog.
+    if(foregroundOnly&&GetForegroundWindow()!=host) {
+        AttachThreadInput(worker,target,FALSE);return Napi::Boolean::New(info.Env(),false);
+    }
     HWND desired = hwnd;
     if (embedding.Has("focus")) {
         HWND saved = multrinHwnd(embedding.Get("focus"));
