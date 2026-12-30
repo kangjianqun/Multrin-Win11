@@ -177,6 +177,14 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
     MultrinDpiScope dpiScope(hwnd);
     auto token = embedding.Get("token").As<Napi::Number>().Uint32Value();
     auto currentToken = reinterpret_cast<ULONG_PTR>(GetPropW(hwnd, multrinChildTag));
+    auto failed = [&](const char* stage) {
+        Napi::Error::New(env, std::string("Child release ") + stage + "; error=" + std::to_string(GetLastError()) +
+            "; parent=" + std::to_string(reinterpret_cast<intptr_t>(GetParent(hwnd))) +
+            "; owner=" + std::to_string(reinterpret_cast<intptr_t>(GetWindow(hwnd, GW_OWNER))) +
+            "; style=" + std::to_string(static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE))) +
+            "; token=" + std::to_string(currentToken)).ThrowAsJavaScriptException();
+        return Napi::Boolean::New(env, false);
+    };
     DWORD original = embedding.Get("style").As<Napi::Number>().Uint32Value();
     DWORD exStyle = embedding.Get("exStyle").As<Napi::Number>().Uint32Value();
     HWND owner = multrinHwnd(entry.Get("owner")); if (!IsWindow(owner)) owner = NULL;
@@ -188,18 +196,18 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
         return Napi::Boolean::New(env, !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && GetParent(hwnd) != surface);
     }
     HWND parent = GetParent(hwnd);
-    if (currentToken != token || (parent && parent != surface && parent != owner)) return Napi::Boolean::New(env, false);
+    if (currentToken != token || (parent && parent != surface && parent != owner)) return failed("identity");
     ShowWindow(hwnd, SW_HIDE);
-    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && !multrinParent(hwnd, NULL)) return Napi::Boolean::New(env, false);
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) && !multrinParent(hwnd, NULL)) return failed("SetParent");
     if (!multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE) || !multrinLong(hwnd, GWL_EXSTYLE, exStyle) ||
-        !multrinLong(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner))) return Napi::Boolean::New(env, false);
+        !multrinLong(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner))) return failed("styles/owner");
     auto bounds = entry.Get("bounds").As<Napi::Object>();
     if (!SetWindowPos(hwnd, NULL, bounds.Get("x").As<Napi::Number>().Int32Value(), bounds.Get("y").As<Napi::Number>().Int32Value(),
         bounds.Get("width").As<Napi::Number>().Int32Value(), bounds.Get("height").As<Napi::Number>().Int32Value(),
-        SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) return Napi::Boolean::New(env, false);
+        SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) return failed("bounds");
     ShowWindow(hwnd, (original & WS_MINIMIZE) ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetWindow(hwnd, GW_OWNER) != owner || !IsWindowVisible(hwnd))
-        return Napi::Boolean::New(env, false);
+        return failed("confirmation");
     RemovePropW(hwnd, multrinChildTag);
     return Napi::Boolean::New(env, true);
 }

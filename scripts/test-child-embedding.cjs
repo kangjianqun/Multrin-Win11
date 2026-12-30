@@ -18,6 +18,9 @@ function message(child) {
 }
 const handle = window => Number(window.getNativeWindowHandle().readBigUInt64LE(0));
 const environment = { ...process.env }; delete environment.ELECTRON_RUN_AS_NODE;
+const profile = process.argv.find(value => value.startsWith('--probe-profile='))?.slice('--probe-profile='.length) ||
+  path.join(os.tmpdir(), `multrin-child-probe-${process.pid}`);
+fs.mkdirSync(profile, { recursive: true }); app.setPath('userData', profile);
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   if (process.argv.includes('--foreign') || process.argv.includes('--host')) {
@@ -40,7 +43,7 @@ app.whenReady().then(async () => {
   const hostId = handle(host);
   let nextToken = 1000;
   function launch(mode) {
-    const child = spawn(process.execPath, [__filename, mode], {
+    const child = spawn(process.execPath, [__filename, mode, `--probe-profile=${path.join(directory, `profile-${children.length}`)}`], {
       env: environment, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true,
     });
     children.push(child); return child;
