@@ -143,6 +143,9 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     }
     assert.equal(addon.hostedFrameHit(viewHandle,captionX,captionY),2,'UI did not forward the registered caption');
     if(!host.isMaximized()) {
+      // Chromium may commit its viewport after an asynchronous native move.
+      // Sample the actual HWND now, rather than reusing pre-await geometry.
+      const bounds=addon.inspectChildWindow(host.getHandle());
       const x=Math.floor(bounds.x+bounds.width/2),y=Math.floor(bounds.y+1);
       assert.equal(addon.hostedFrameHit(host.getHandle(),x,y),12,'top edge must resize the native host');
       assert.equal(addon.hostedFrameHit(viewHandle,x,y),12,'UI must forward top-edge resizing to the native host');
@@ -196,7 +199,8 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     const expectedWidth=limit.width?Math.min(width,(limit.width+root.width-root.clientWidth)/scale):width;
     const expectedHeight=limit.height?Math.min(height,(limit.height+root.height-root.clientHeight)/scale):height;
     host.setBounds({x:120,y:140,width,height});
-    await until(()=>Math.abs(host.getBounds().width-expectedWidth)<=2&&Math.abs(host.getBounds().height-expectedHeight)<=2,
+    await until(()=>{const bounds=host.getBounds();return Math.abs(bounds.x-120)<=1&&Math.abs(bounds.y-140)<=1&&
+      Math.abs(bounds.width-expectedWidth)<=2&&Math.abs(bounds.height-expectedHeight)<=2;},
       `root exceeded selected software limits: ${JSON.stringify({expectedWidth,expectedHeight,limit})}`);
   };
   await setSize(950,720);
