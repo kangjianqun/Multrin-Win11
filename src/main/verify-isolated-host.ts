@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { writeFileSync } from 'node:fs';
 import { ProcessWindow } from './process-window';
 import { settings } from '.';
+import { NativeHost } from './native-host';
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check: () => boolean, description: string) {
@@ -18,6 +19,43 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const roots = JSON.parse(app.commandLine.getSwitchValue('verify-foreign-windows'));
   assert(Array.isArray(roots) && roots.length === 2);
   const viewHandle = host.getHandle(), windows: ProcessWindow[] = [], containers: any[] = [];
+  const originalView=addon.inspectChildWindow(viewHandle);
+  const request=NativeHost.prototype.request;
+  let reached:()=>void,rejectHandshake:(error:Error)=>void,failedRoot:number;
+  const reachedView=new Promise<void>(resolve=>{reached=resolve;});
+  const barrier=new Promise<void>((_resolve,reject)=>{rejectHandshake=reject;});
+  NativeHost.prototype.request=async function(command) {
+    const result=await request.call(this,command);
+    if(command.type==='view') {failedRoot=this.id;reached();await barrier;}
+    return result;
+  };
+  try {
+    const first=host.ensureNativeHost();await reachedView;
+    const second=host.ensureNativeHost();assert.equal(first,second,'concurrent attachment bypassed UI initialization');
+    const rejected=assert.rejects(first,/Injected UI handshake failure/);
+    rejectHandshake(new Error('Injected UI handshake failure'));await rejected;
+  } finally {NativeHost.prototype.request=request;}
+  assert(!host.isolatedHost,'a half-initialized root became the public window controller');
+  const undo=addon.inspectChildWindow(viewHandle);
+  for(const key of ['style','exStyle','parent','x','y','width','height'])assert.equal(undo[key],originalView[key],`UI rollback ${key}`);
+  await pause(250);
+  const stable=addon.inspectChildWindow(viewHandle);
+  for(const key of ['x','y','width','height'])assert.equal(stable[key],undo[key],'abandoned root moved a detached UI');
+  await until(()=>!addon.isWindow(failedRoot),'failed empty root did not close safely');
+  assert(!host.isDestroyed(),'UI was destroyed with an abandoned native parent');
+  console.log('[verify] failed UI handshake restored its original window; concurrent requests waited and a fresh native root can be retried');
+  host.nativeWindow.setBounds({x:140,y:160,width:830,height:620});
+  const normal=host.nativeWindow.getNormalBounds();host.nativeWindow.maximize();
+  await until(()=>host.nativeWindow.isMaximized(),'UI did not maximize before first attachment');
+  const starting=host.ensureNativeHost();
+  await Promise.all([starting,controller.request(true)]);
+  assert(!host.isVisible(),'first initialization overrode a concurrent boss-key hide');
+  await controller.request(false);assert(host.isVisible());assert(host.isMaximized());
+  await host.isolatedHost.control('unmaximize');
+  const normalAgain=host.getBounds();
+  assert(Math.abs(normalAgain.width-normal.width)<=1&&Math.abs(normalAgain.height-normal.height)<=1,
+    `first attachment lost normal restore size: ${JSON.stringify({normal,normalAgain})}`);
+  console.log('[verify] boss hiding during first initialization stayed hidden; restore preserved maximization and normal size');
   // Reproduce a FIRST attach which fails after changing the foreign HWND.
   // Rollback must keep the UI aligned and make the same app attachable again.
   const failed=new ProcessWindow(roots[0].id,host),failedContainer=host.prepareContainer(failed,true);
@@ -105,7 +143,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     if(root.sizingMode==='fixed') {
       assert(sizing.fixed);assert.equal(sizing.width,root.originalClient.logicalClientWidth);assert.equal(sizing.height,root.originalClient.logicalClientHeight);
     }
-    if(root.sizingMode==='bounded'||root.sizingMode==='drag-bounded') {
+    if(['bounded','drag-bounded','edge-bounded'].includes(root.sizingMode)) {
       assert.equal(sizing.minWidth,360);assert.equal(sizing.minHeight,260);
       assert.equal(sizing.maxWidth,680);assert.equal(sizing.maxHeight,460);
     }

@@ -36,7 +36,7 @@ module.exports = function patchWindowShell(directory) {
     getChildWindowToken: 'multrinChildToken', attachChildWindow: 'multrinAttachChild',
     layoutChildWindow: 'multrinLayoutChild', restoreChildWindow: 'multrinRestoreChild',
     focusChildWindow: 'multrinFocusChild', inspectChildWindow: 'multrinInspectChild',
-    attachHostView: 'multrinAttachHostView', sealChildSurface: 'multrinSealSurface',
+    attachHostView: 'multrinAttachHostView', detachHostView: 'multrinDetachHostView', sealChildSurface: 'multrinSealSurface',
     isChildSurfaceSealed: 'multrinSurfaceSealed', finishChildRelease: 'multrinFinishChildRelease',
     hostedFrameHit: 'multrinHostedFrameHit', scrollChildSurface: 'multrinScrollSurface',
     beginWindowMove: 'multrinBeginWindowMove' })) {

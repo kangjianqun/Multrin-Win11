@@ -212,9 +212,9 @@ impl Host {
         if IsIconic(self.window) != 0 { return; }
         let mut rect: RECT = zeroed(); GetClientRect(self.window, &mut rect);
         if let Some(view) = &self.view {
-            if let Ok(view) = hwnd(&view.id) {
+            if let Ok(view) = hwnd(&view.id) {if GetParent(view)==self.window {
                 position(view,self.window,0,0,rect.right,rect.bottom,SWP_ASYNCWINDOWPOS);
-            }
+            }}
         }
         let dpi = GetDpiForWindow(self.window).max(96);
         for surface in self.surfaces.values() {
@@ -238,7 +238,7 @@ impl Host {
         if WaitForSingleObject(self.parent, 0) == 0 || self.view.as_ref().is_some_and(|view| !valid(view)) { self.seal(); }
         self.emit_state();
         if let Some(view)=&self.view {
-            if let Ok(view)=hwnd(&view.id) {
+            if let Ok(view)=hwnd(&view.id) {if GetParent(view)==self.window {
                 // Also repair any own-view geometry changed with
                 // SWP_NOSENDCHANGING. Never resize/repaint an aligned view.
                 if IsIconic(self.window)==0 {
@@ -246,7 +246,7 @@ impl Host {
                     position(view,self.window,0,0,rect.right,rect.bottom,SWP_ASYNCWINDOWPOS);
                 }
                 if !GetWindow(view,GW_HWNDNEXT).is_null() { SetWindowPos(view,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS); }
-            }
+            }}
         }
         if !self.disconnected || self.has_writer() { return; }
         if let Some(job) = &mut self.recovery_job {
@@ -277,6 +277,7 @@ impl Host {
             Command::State => Ok(state(self.window)),
             Command::View { identity } => {
                 if self.sealed() || identity.process_id != self.parent_id || !valid(&identity) { return Err("invalid-view"); }
+                if GetParent(hwnd(&identity.id)?)!=self.window{return Err("view-not-attached");}
                 self.view = Some(identity); self.layout(); Ok(json!(true))
             }
             Command::CreateSurface { token, root, toolbar, sizing } => {
@@ -329,7 +330,7 @@ impl Host {
             }
             Command::Close => {
                 if self.has_writer() || has_foreign_owned(self.window,self.parent_id) || self.surfaces.values().any(|s| !GetWindow(s.window,GW_CHILD).is_null()) { return Err("software-still-attached"); }
-                if self.view.as_ref().is_some_and(|view| valid(view)) { return Err("view-still-attached"); }
+                if self.view.as_ref().is_some_and(|view| valid(view)&&hwnd(&view.id).is_ok_and(|view|GetParent(view)==self.window)) { return Err("view-still-attached"); }
                 for surface in self.surfaces.values() { DestroyWindow(surface.window); }
                 self.surfaces.clear(); DestroyWindow(self.window); Ok(json!(true))
             }

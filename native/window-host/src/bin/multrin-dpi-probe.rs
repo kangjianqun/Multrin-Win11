@@ -11,7 +11,8 @@ fn main() { unsafe {
     fn wide(value:&str)->Vec<u16>{value.encode_utf16().chain(Some(0)).collect()}
     static SIZING:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
     unsafe extern "system" fn procedure(window:HWND,message:u32,w:WPARAM,l:LPARAM)->LRESULT{
-        if message==WM_SIZING && SIZING.load(std::sync::atomic::Ordering::Relaxed)==3 {
+        let sizing=SIZING.load(std::sync::atomic::Ordering::Relaxed);
+        if message==WM_SIZING && (sizing==3||(sizing==4&&(w==WMSZ_RIGHT as usize||w==WMSZ_BOTTOM as usize))) {
             // A game-like window whose limits live ONLY in the mouse resize
             // loop. WM_GETMINMAXINFO and WS_THICKFRAME alone miss them.
             let rect=&mut *(l as *mut RECT);let dpi=GetDpiForWindow(window).max(96);
@@ -21,7 +22,7 @@ fn main() { unsafe {
             rect.right=rect.left+(rect.right-rect.left-fw).clamp(360,680)+fw;
             rect.bottom=rect.top+(rect.bottom-rect.top-fh).clamp(260,460)+fh;return 1;
         }
-        if message==WM_LBUTTONDOWN {
+        if message==WM_LBUTTONUP {
             let mut cursor:POINT=zeroed();GetCursorPos(&mut cursor);ScreenToClient(window,&mut cursor);
             println!("{}",serde_json::json!({"event":"click","x":l as i16,"y":(l>>16) as i16,"cursorX":cursor.x,"cursorY":cursor.y}));
             io::stdout().flush().unwrap();return 0;
@@ -45,7 +46,7 @@ fn main() { unsafe {
     }
     let mode=std::env::args().nth(1).unwrap_or("unaware".into());
     let sizing=std::env::args().nth(2).unwrap_or("free".into());
-    SIZING.store(match sizing.as_str(){"free"=>0,"fixed"=>1,"bounded"=>2,"drag-bounded"=>3,_=>panic!("invalid sizing probe")},std::sync::atomic::Ordering::Relaxed);
+    SIZING.store(match sizing.as_str(){"free"=>0,"fixed"=>1,"bounded"=>2,"drag-bounded"=>3,"edge-bounded"=>4,_=>panic!("invalid sizing probe")},std::sync::atomic::Ordering::Relaxed);
     let context=match mode.as_str(){
         "unaware"=>DPI_AWARENESS_CONTEXT_UNAWARE,"system"=>DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
         "per-monitor"=>DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE,

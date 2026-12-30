@@ -2,6 +2,8 @@
 // are never replaced. The independent native host remains the top-level root.
 static const wchar_t* multrinViewParent = L"Multrin.View.Parent.v1";
 static const wchar_t* multrinViewProc = L"Multrin.View.Proc.v1";
+static const wchar_t* multrinViewSnapshot = L"Multrin.View.Snapshot.v1";
+struct MultrinViewSnapshot { HWND parent; LONG_PTR style,exStyle; RECT bounds; };
 static LRESULT multrinFrameHit(HWND window,LPARAM point) {
     if(IsZoomed(window))return HTCLIENT;
     RECT rect{};GetWindowRect(window,&rect);
@@ -47,9 +49,28 @@ static LRESULT CALLBACK multrinViewWindowProc(HWND window, UINT message, WPARAM 
         return result;
     }
     if (message == WM_NCDESTROY) {
+        delete reinterpret_cast<MultrinViewSnapshot*>(RemovePropW(window,multrinViewSnapshot));
         RemovePropW(window, multrinViewParent); RemovePropW(window, multrinViewProc);
     }
     return original ? CallWindowProcW(original, window, message, wparam, lparam) : DefWindowProcW(window, message, wparam, lparam);
+}
+
+Napi::Boolean multrinDetachHostView(const Napi::CallbackInfo& info) {
+    HWND view=multrinHwnd(info[0]),host=multrinHwnd(info[1]);DWORD pid=0;auto thread=GetWindowThreadProcessId(view,&pid);
+    auto saved=reinterpret_cast<MultrinViewSnapshot*>(GetPropW(view,multrinViewSnapshot));
+    auto original=reinterpret_cast<WNDPROC>(GetPropW(view,multrinViewProc));
+    if (pid!=GetCurrentProcessId() || thread!=GetCurrentThreadId() || !saved || !original ||
+        GetPropW(view,multrinViewParent)!=host || GetParent(view)!=host) return Napi::Boolean::New(info.Env(),false);
+    // This rollback is only for Multrin's own UI, before any software can
+    // complete attachment. It never selects another software hosting engine.
+    if (!multrinParent(view,saved->parent)) return Napi::Boolean::New(info.Env(),false);
+    if (!multrinLong(view,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(original)))return Napi::Boolean::New(info.Env(),false);
+    RemovePropW(view,multrinViewParent);RemovePropW(view,multrinViewProc);RemovePropW(view,multrinViewSnapshot);
+    const auto snapshot=*saved;delete saved;
+    const bool restored=multrinLong(view,GWL_STYLE,snapshot.style)&&multrinLong(view,GWL_EXSTYLE,snapshot.exStyle)&&
+        SetWindowPos(view,NULL,snapshot.bounds.left,snapshot.bounds.top,snapshot.bounds.right-snapshot.bounds.left,
+            snapshot.bounds.bottom-snapshot.bounds.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    return Napi::Boolean::New(info.Env(),restored);
 }
 
 Napi::Boolean multrinBeginWindowMove(const Napi::CallbackInfo& info) {
@@ -117,6 +138,10 @@ Napi::Boolean multrinAttachHostView(const Napi::CallbackInfo& info) {
     RECT client{}; GetClientRect(host, &client);
     if (!SetWindowPos(view, HWND_BOTTOM, 0, 0, client.right, client.bottom, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW)) {
         rollback();multrinChildError(info.Env(),"Multrin 界面定位失败，已撤销连接");return Napi::Boolean::New(info.Env(),false);
+    }
+    auto snapshot=new MultrinViewSnapshot{previousParent,previousStyle,previousEx,previousBounds};
+    if (!SetPropW(view,multrinViewSnapshot,reinterpret_cast<HANDLE>(snapshot))) {
+        delete snapshot;rollback();multrinChildError(info.Env(),"无法保存 Multrin 界面恢复信息");return Napi::Boolean::New(info.Env(),false);
     }
     return Napi::Boolean::New(info.Env(), true);
 }

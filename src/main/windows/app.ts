@@ -66,6 +66,7 @@ export class AppWindow extends DesktopWindow {
   private pendingAttachments = new Map<ProcessWindow, Container>();
   private cancelledPendingTabs = new Set<number>();
   private nativeHostStarting: Promise<NativeHost>;
+  private maximizeOnFirstShow = false;
 
   public constructor() {
     super({
@@ -357,19 +358,20 @@ export class AppWindow extends DesktopWindow {
   }
 
   public ensureNativeHost(): Promise<NativeHost> {
-    if (this.isolatedHost) return Promise.resolve(this.isolatedHost);
     if (this.nativeHostStarting) return this.nativeHostStarting;
+    if (this.isolatedHost) return Promise.resolve(this.isolatedHost);
     if (this.containers.length) return Promise.reject(new Error('原生承载尚未就绪，请先释放现有标签'));
     if (this.isDestroyed() || this.isClosing) return Promise.reject(new Error('主窗口正在关闭'));
     const addon: any = require('node-window-manager').addon;
-    if (typeof addon.attachHostView !== 'function') return Promise.reject(new Error('独立承载界面支持缺失，请重建原生模块'));
+    if (typeof addon.attachHostView !== 'function' || typeof addon.detachHostView !== 'function') return Promise.reject(new Error('独立承载界面支持缺失，请重建原生模块'));
     const wasMaximized = this.isMaximized();
+    const normalBounds = wasMaximized ? this.nativeWindow.getNormalBounds() : this.getBounds();
     const token = randomInt(1, 0x7fffffff);
     const host = NativeHost.start({
       executable: app.isPackaged ? resolve(process.resourcesPath, 'multrin-window-host.exe') :
         resolve(app.getAppPath(), 'native/window-host/target/release/multrin-window-host.exe'),
       parent: { id: String(this.getHandle()), process_id: process.pid, stamp: addon.getProcessStamp(process.pid) },
-      token, bounds: screen.dipToScreenRect(null, this.getBounds()), title: this.getTitle(),
+      token, bounds: screen.dipToScreenRect(null, normalBounds), title: this.getTitle(),
       icon: app.isPackaged ? resolve(process.resourcesPath, 'tray.ico') : resolve(app.getAppPath(), 'static/app-icons/icon.ico'),
       recovery: { executable: process.execPath,
         script: app.isPackaged ? resolve(process.resourcesPath, 'window-recovery.cjs') : resolve(app.getAppPath(),'scripts/window-recovery.cjs'),
@@ -378,18 +380,31 @@ export class AppWindow extends DesktopWindow {
     });
     host.on('diagnostic', message => windowRecovery.log(String(message)));
     host.on('unavailable', error => windowRecovery.log(`native host unavailable: ${error.message}`));
+    const view = this.getHandle();
+    let viewAttached = false;
     const task = host.ready.then(async () => {
       if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭');
-      const view = this.getHandle();
       if (!addon.attachHostView(view, host.id, token)) throw new Error('无法嵌入 Multrin 界面');
-      this.adoptHost(host);
+      viewAttached = true;
       await host.request({ type: 'view', identity: { id: String(view), process_id: process.pid, stamp: addon.getProcessStamp(process.pid) } });
       this.menu.nativeWindow.setParentWindow(null);
       const menuHandle = this.menu.getNativeWindowHandle();
       addon.setWindowOwner(Number(menuHandle.readBigUInt64LE(0)), host.id);
-      await host.control(this.isBossHidden ? 'hide' : wasMaximized ? 'maximize' : 'show');
+      if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭');
+      const hidden = this.isBossHidden;
+      await host.control(hidden ? 'hide' : wasMaximized ? 'maximize' : 'show');
+      this.maximizeOnFirstShow = hidden && wasMaximized;
+      this.adoptHost(host);
       return host;
-    }).catch(error => { host.end(); throw error; });
+    }).catch(error => {
+      if (viewAttached && !this.isDestroyed()) {
+        try {
+          if (!addon.detachHostView(view, host.id)) throw new Error('界面父子关系恢复未确认');
+          this.menu.nativeWindow.setParentWindow(this.nativeWindow);
+        } catch (rollbackError) { windowRecovery.log(`native UI rollback failed: ${rollbackError.message}`); }
+      }
+      host.end(); throw error;
+    });
     this.nativeHostStarting = task;
     task.catch(() => { if (!this.isolatedHost) this.nativeHostStarting = undefined; });
     return task;
@@ -797,8 +812,14 @@ export class AppWindow extends DesktopWindow {
   public get isClosing() { return !!(this.releaseInProgress || this.closePrepared); }
 
   public async setHostVisibility(visible: boolean) {
+    if (this.nativeHostStarting && !this.isolatedHost) {
+      // A boss-key request must affect the final root, not hide only the UI
+      // child while initialization is about to show a new native window.
+      await this.nativeHostStarting.catch(error => windowRecovery.log(`visibility waited for UI setup: ${error.message}`));
+    }
     if (this.isolatedHost) {
-      const result = await this.isolatedHost.control(visible ? 'show' : 'hide');
+      const result = await this.isolatedHost.control(visible ? (this.maximizeOnFirstShow ? 'maximize' : 'show') : 'hide');
+      if (visible) this.maximizeOnFirstShow = false;
       if (result.visible !== visible) throw new Error('独立承载显隐未确认');
       return result;
     }

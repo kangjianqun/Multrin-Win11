@@ -148,10 +148,10 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
             // that rectangle stretches the render area past its input model.
             // Ask about proposed rectangles BEFORE removing the original
             // frame. Never apply these rectangles or enter a fake move loop.
-            auto query = [&](LONG width, LONG height, int direction) {
+            auto query = [&](LONG width, LONG height, int direction, UINT edge) {
                 RECT proposed{outer.left,outer.top,outer.left+width+frameWidth,outer.top+height+frameHeight};
                 const RECT requested=proposed; DWORD_PTR handled=0;
-                if (!SendMessageTimeoutW(hwnd,WM_SIZING,WMSZ_BOTTOMRIGHT,reinterpret_cast<LPARAM>(&proposed),
+                if (!SendMessageTimeoutW(hwnd,WM_SIZING,edge,reinterpret_cast<LPARAM>(&proposed),
                     SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,350,&handled)) return false;
                 const LONG acceptedWidth=(proposed.right-proposed.left)-frameWidth;
                 const LONG acceptedHeight=(proposed.bottom-proposed.top)-frameHeight;
@@ -170,9 +170,18 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
             const LONG largeWidth=maxWidth?maxWidth:upper(client.right*2,GetSystemMetrics(SM_CXMAXTRACK)*2-frameWidth);
             const LONG largeHeight=maxHeight?maxHeight:upper(client.bottom*2,GetSystemMetrics(SM_CYMAXTRACK)*2-frameHeight);
             auto inside=[](LONG value,LONG minimum,LONG maximum){return value<minimum?minimum:(maximum&&value>maximum?maximum:value);};
-            if (!query(lower(largeWidth,32700L),lower(largeHeight,32700L),1) || !query(minWidth,minHeight,-1) ||
+            // Some programs constrain only right/bottom edges and ignore the
+            // bottom-right corner. Merge all three rather than inferring an
+            // unlimited client area from one ignored message.
+            const LONG largeW=lower(largeWidth,32700L),largeH=lower(largeHeight,32700L);
+            if (!query(largeW,largeH,1,WMSZ_BOTTOMRIGHT) ||
+                !query(largeW,client.bottom,1,WMSZ_RIGHT) || !query(client.right,largeH,1,WMSZ_BOTTOM) ||
+                !query(minWidth,minHeight,-1,WMSZ_BOTTOMRIGHT) ||
+                !query(minWidth,client.bottom,-1,WMSZ_RIGHT) || !query(client.right,minHeight,-1,WMSZ_BOTTOM) ||
                 (maxWidth && maxWidth<minWidth) || (maxHeight && maxHeight<minHeight) ||
-                !query(inside(client.right+37,minWidth,maxWidth),inside(client.bottom+19,minHeight,maxHeight),0)) {
+                !query(inside(client.right+37,minWidth,maxWidth),inside(client.bottom+19,minHeight,maxHeight),0,WMSZ_BOTTOMRIGHT) ||
+                !query(inside(client.right+37,minWidth,maxWidth),inside(client.bottom,minHeight,maxHeight),0,WMSZ_RIGHT) ||
+                !query(inside(client.right,minWidth,maxWidth),inside(client.bottom+19,minHeight,maxHeight),0,WMSZ_BOTTOM)) {
                 // A custom/aspect-dependent or nonresponsive resize contract
                 // cannot safely be inferred. Keep its known-good client size.
                 fixed=true;minWidth=minHeight=1;maxWidth=maxHeight=0;sizingSource="preserve-original";

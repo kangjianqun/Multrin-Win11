@@ -24,7 +24,7 @@ const ended = child => child.exitCode !== null || child.signalCode !== null;
 app.whenReady().then(async()=>{
   let code=0;
   try {
-    if (sizingPair) assert(sizingPair.length===2&&sizingPair.every(mode=>['fixed','bounded','drag-bounded','free'].includes(mode)));
+    if (sizingPair) assert(sizingPair.length===2&&sizingPair.every(mode=>['fixed','bounded','drag-bounded','edge-bounded','free'].includes(mode)));
     if (dpiPair) {
       assert.equal(dpiPair.length, 2);
       assert(dpiPair.every(mode => ['unaware', 'system', 'per-monitor', 'per-monitor-v2', 'unaware-gdi'].includes(mode)));
