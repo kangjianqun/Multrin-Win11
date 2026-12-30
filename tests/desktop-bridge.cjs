@@ -50,9 +50,15 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   await assert.rejects(handler({sender:main,senderFrame:{}},{action:'bootstrap'}));
   await assert.rejects(request({action:'set-attaching',value:'yes'}));
   console.log('PASS main IPC verifies the exact sender and independently validates payloads');
+  const region={right:190,top:0,width:56,height:34};
+  await assert.rejects(request({action:'set-drag-region',region},menu));
+  await assert.rejects(request({action:'set-drag-region',region:{...region,width:-1}}));
+  host.setDragRegion=value=>calls.push(['drag-region',value]);
+  await request({action:'set-drag-region',region});assert.equal(calls.at(-1)[0],'drag-region');
+  console.log('PASS native drag geometry is validated and accepted only from the owning main view');
   await assert.rejects(request({action:'move-window'},menu));
-  assert.equal((await request({action:'move-window'})).ok,true);assert.equal(calls.at(-1),'move');
-  console.log('PASS explicit native move command targets the owning main window and rejects menu senders');
+  await assert.rejects(request({action:'move-window'}));
+  console.log('PASS obsolete asynchronous move commands are rejected; dragging uses native caption messages');
   let settled=false; const boot=request({action:'bootstrap'}).then(value=>{settled=true;return value;});
   await Promise.resolve(); assert.equal(settled,false);
   settings.isLoaded=true; settings.emit('load');

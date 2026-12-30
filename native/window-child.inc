@@ -192,16 +192,24 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
         sizing.Set("width",Napi::Number::New(env,client.right));sizing.Set("height",Napi::Number::New(env,client.bottom));
         sizing.Set("minWidth",Napi::Number::New(env,minWidth));sizing.Set("minHeight",Napi::Number::New(env,minHeight));
         sizing.Set("maxWidth",Napi::Number::New(env,maxWidth));sizing.Set("maxHeight",Napi::Number::New(env,maxHeight));
-        const DWORD childStyle=(static_cast<DWORD>(style)|WS_CHILD)&
-            ~(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_MINIMIZE|WS_MAXIMIZE);
-        const DWORD childEx=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE))&
-            ~(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME);
-        RECT remaining{};using Adjust=BOOL(WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);using Dpi=UINT(WINAPI*)(HWND);
-        auto user=GetModuleHandleW(L"user32.dll");auto adjust=reinterpret_cast<Adjust>(GetProcAddress(user,"AdjustWindowRectExForDpi"));
-        auto dpi=reinterpret_cast<Dpi>(GetProcAddress(user,"GetDpiForWindow"));
-        if(adjust&&dpi)adjust(&remaining,childStyle,FALSE,childEx,dpi(hwnd));else AdjustWindowRectEx(&remaining,childStyle,FALSE,childEx);
-        sizing.Set("frameWidth",Napi::Number::New(env,remaining.right-remaining.left+((childStyle&WS_VSCROLL)?GetSystemMetrics(SM_CXVSCROLL):0)));
-        sizing.Set("frameHeight",Napi::Number::New(env,remaining.bottom-remaining.top+((childStyle&WS_HSCROLL)?GetSystemMetrics(SM_CYHSCROLL):0)));
+        // Keep the software's non-client calculation intact. Older games can
+        // cache the original caption/border offsets for their mouse model.
+        // Crop the ORIGINAL frame at the surface instead of removing it.
+        POINT origin{},opposite{client.right,client.bottom};ClientToScreen(hwnd,&origin);ClientToScreen(hwnd,&opposite);
+        origin.x=lower(origin.x,opposite.x);origin.y=lower(origin.y,opposite.y);
+        const LONG vertical=(style&WS_VSCROLL)?GetSystemMetrics(SM_CXVSCROLL):0;
+        const LONG horizontal=(style&WS_HSCROLL)?GetSystemMetrics(SM_CYHSCROLL):0;
+        const auto ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+        const bool leftScroll=((ex&WS_EX_LEFTSCROLLBAR)!=0)!=((ex&WS_EX_LAYOUTRTL)!=0);
+        const LONG left=origin.x-outer.left-(leftScroll?vertical:0),top=origin.y-outer.top;
+        const LONG right=(outer.right-outer.left)-client.right-(origin.x-outer.left)-(leftScroll?0:vertical);
+        const LONG bottom=(outer.bottom-outer.top)-client.bottom-top-horizontal;
+        if(left<0||top<0||right<0||bottom<0||left>65535||top>65535||right>65535||bottom>65535) {
+            multrinChildError(env,"软件原始客户区边界不可用，请先还原窗口后重试");return result;
+        }
+        sizing.Set("frameWidth",Napi::Number::New(env,vertical));sizing.Set("frameHeight",Napi::Number::New(env,horizontal));
+        sizing.Set("cropLeft",Napi::Number::New(env,left));sizing.Set("cropTop",Napi::Number::New(env,top));
+        sizing.Set("cropRight",Napi::Number::New(env,right));sizing.Set("cropBottom",Napi::Number::New(env,bottom));
         result.Set("sizing",sizing);
         result.Set("sizingSource",Napi::String::New(env,sizingSource));
         result.Set("dpiMode",Napi::String::New(env,multrinDpiName(hwnd)));
@@ -281,9 +289,9 @@ Napi::Boolean multrinAttachChild(const Napi::CallbackInfo& info) {
     if (!SetPropW(hwnd, multrinChildTag, reinterpret_cast<HANDLE>(token))) return Napi::Boolean::New(env, false);
     ShowWindow(hwnd, SW_HIDE);
     LONG_PTR style = (original | WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS) &
-        ~(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MINIMIZE | WS_MAXIMIZE | WS_VISIBLE);
+        ~(WS_POPUP | WS_MINIMIZE | WS_MAXIMIZE | WS_VISIBLE);
     LONG_PTR exStyle = embedding.Get("exStyle").As<Napi::Number>().Uint32Value();
-    exStyle = (exStyle & ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME)) | WS_EX_NOPARENTNOTIFY;
+    exStyle = (exStyle & ~WS_EX_APPWINDOW) | WS_EX_NOPARENTNOTIFY;
     if (!multrinLong(hwnd, GWL_STYLE, style) || !multrinLong(hwnd, GWL_EXSTYLE, exStyle) || !multrinParent(hwnd, surface))
         return Napi::Boolean::New(env, false);
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
@@ -368,6 +376,14 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
       result.Set("logicalHeight",Napi::Number::New(env,logicalBounds.bottom-logicalBounds.top));
       result.Set("logicalClientWidth",Napi::Number::New(env,logicalClient.right));result.Set("logicalClientHeight",Napi::Number::New(env,logicalClient.bottom)); }
     result.Set("dpiMode", Napi::String::New(env, multrinDpiName(hwnd)));
+    if(GetPropW(hwnd,L"Multrin.Host.Session.v1")) {
+        auto drag=Napi::Object::New(env);
+        drag.Set("right",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Right.v1"))));
+        drag.Set("top",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Top.v1"))));
+        drag.Set("width",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Width.v1"))));
+        drag.Set("height",Napi::Number::New(env,reinterpret_cast<INT_PTR>(GetPropW(hwnd,L"Multrin.Drag.Height.v1"))));
+        result.Set("dragRegion",drag);
+    }
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);
     result.Set("focused", Napi::Boolean::New(env, gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)));

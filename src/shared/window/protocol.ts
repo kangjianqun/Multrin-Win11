@@ -19,6 +19,7 @@ export interface WindowSizing {
   minWidth: number; minHeight: number;
   maxWidth: number; maxHeight: number;
   frameWidth?: number; frameHeight?: number;
+  cropLeft?: number; cropTop?: number; cropRight?: number; cropBottom?: number;
 }
 
 export interface RecoveryWindow extends WindowIdentity {

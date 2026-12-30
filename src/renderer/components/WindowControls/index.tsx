@@ -9,6 +9,7 @@ const Root = styled.div`
   button { width: 46px; height: 100%; background: transparent; border: 0;
     color: inherit; display: flex; align-items: center; justify-content: center; }
   button:hover { background: rgba(127, 127, 127, 0.22); }
+  @media (max-width: 360px) { button { width: 24px; } }
   button:last-child:hover { background: #c42b1c; color: white; }
 `;
 export function WindowControls() {

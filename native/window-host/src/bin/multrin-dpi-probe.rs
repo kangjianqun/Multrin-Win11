@@ -10,6 +10,7 @@ fn main() { unsafe {
         UI::{HiDpi::*, WindowsAndMessaging::*, Input::KeyboardAndMouse::*}};
     fn wide(value:&str)->Vec<u16>{value.encode_utf16().chain(Some(0)).collect()}
     static SIZING:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
+    static INSETS:std::sync::Mutex<Vec<(usize,i32,i32)>>=std::sync::Mutex::new(Vec::new());
     unsafe extern "system" fn procedure(window:HWND,message:u32,w:WPARAM,l:LPARAM)->LRESULT{
         let sizing=SIZING.load(std::sync::atomic::Ordering::Relaxed);
         if message==WM_SIZING && (sizing==3||(sizing==4&&(w==WMSZ_RIGHT as usize||w==WMSZ_BOTTOM as usize))) {
@@ -23,8 +24,12 @@ fn main() { unsafe {
             rect.bottom=rect.top+(rect.bottom-rect.top-fh).clamp(260,460)+fh;return 1;
         }
         if message==WM_LBUTTONUP {
-            let mut cursor:POINT=zeroed();GetCursorPos(&mut cursor);ScreenToClient(window,&mut cursor);
-            println!("{}",serde_json::json!({"event":"click","x":l as i16,"y":(l>>16) as i16,"cursorX":cursor.x,"cursorY":cursor.y}));
+            let mut cursor:POINT=zeroed();GetCursorPos(&mut cursor);let mut bounds:RECT=zeroed();GetWindowRect(window,&mut bounds);
+            let saved=INSETS.lock().unwrap().iter().find(|v|v.0==window as usize).copied().unwrap();
+            let cached_x=cursor.x-bounds.left-saved.1;let cached_y=cursor.y-bounds.top-saved.2;
+            ScreenToClient(window,&mut cursor);
+            println!("{}",serde_json::json!({"event":"click","x":l as i16,"y":(l>>16) as i16,"cursorX":cursor.x,"cursorY":cursor.y,
+                "cachedX":cached_x,"cachedY":cached_y,"originalFrameX":saved.1,"originalFrameY":saved.2}));
             io::stdout().flush().unwrap();return 0;
         }
         if message==WM_GETMINMAXINFO && SIZING.load(std::sync::atomic::Ordering::Relaxed)==2 {
@@ -64,7 +69,9 @@ fn main() { unsafe {
         let style=if SIZING.load(std::sync::atomic::Ordering::Relaxed)==1 {WS_OVERLAPPEDWINDOW&!(WS_THICKFRAME|WS_MAXIMIZEBOX)}else{WS_OVERLAPPEDWINDOW};
         let window=CreateWindowExW(0,class.as_ptr(),wide(title).as_ptr(),style,
             140,160,420,320,owner,null_mut(),instance,null());
-        assert!(!window.is_null());ShowWindow(window,SW_HIDE);ShowWindow(window,SW_SHOWNOACTIVATE);window
+        assert!(!window.is_null());ShowWindow(window,SW_HIDE);ShowWindow(window,SW_SHOWNOACTIVATE);
+        let mut outer:RECT=zeroed();GetWindowRect(window,&mut outer);let mut origin:POINT=zeroed();ClientToScreen(window,&mut origin);
+        INSETS.lock().unwrap().push((window as usize,origin.x-outer.left,origin.y-outer.top));window
     };
     let root=create(null_mut(),"DPI software probe");
     let sentinel=create(null_mut(),"Unmanaged DPI sentinel");
@@ -74,7 +81,14 @@ fn main() { unsafe {
         for line in io::stdin().lock().lines(){
             if let Ok(line)=line {
                 if line.contains("create-dialog"){PostThreadMessageW(thread,WM_APP+1,0,0);}
-                else if line.contains("drag-toolbar"){PostThreadMessageW(thread,WM_APP+3,0,0);}
+                else if line.contains("drag-toolbar"){
+                    let value=serde_json::from_str::<serde_json::Value>(&line).unwrap();
+                    let target=value.get("target").and_then(|n|n.as_u64()).unwrap_or(0);
+                    let x=value.get("x").and_then(|n|n.as_i64()).unwrap_or(0) as u32;
+                    let y=value.get("y").and_then(|n|n.as_i64()).unwrap_or(0) as u32;
+                    PostThreadMessageW(thread,WM_APP+3,target as usize,(((x as u64)<<32)|y as u64) as isize);
+                }
+                else if line.contains("resize-root"){PostThreadMessageW(thread,WM_APP+4,0,0);}
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -84,27 +98,57 @@ fn main() { unsafe {
         if message.message==WM_APP+1 {
             let dialog=create(root,"New DPI owned dialog");send(dialog,sentinel,&mode);continue;
         }
-        if message.message==WM_APP+2 || message.message==WM_APP+3 {
-            let drag=message.message==WM_APP+3;
+        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 {
+            let resizing=message.message==WM_APP+4;let drag=message.message==WM_APP+3||resizing;
             // This is a disposable CI probe, never user software. Inject real
             // input so OS hit-testing and client/screen conversion are tested.
             let previous=SetThreadDpiAwarenessContext(if drag{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}else{GetWindowDpiAwarenessContext(root)});
-            let target=if drag{GetAncestor(root,GA_ROOT)}else{root};let mut client:RECT=zeroed();GetClientRect(target,&mut client);
+            let target=if drag{if message.wParam!=0{message.wParam as HWND}else{GetAncestor(root,GA_ROOT)}}else{root};
+            let mut client:RECT=zeroed();GetClientRect(target,&mut client);
             let dpi=GetDpiForWindow(target).max(96) as i32;
             let mut point=if drag{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
+            if drag&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
+            if resizing{
+                let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);
+                // GetWindowRect includes DWM's invisible outer margins. Hit
+                // the INNER edge of our resize frame, not the shadow beyond
+                // WindowFromPoint's visible window region.
+                let padding=GetSystemMetricsForDpi(SM_CXPADDEDBORDER,dpi as u32);
+                let bx=GetSystemMetricsForDpi(SM_CXSIZEFRAME,dpi as u32)+padding;
+                let by=GetSystemMetricsForDpi(SM_CYSIZEFRAME,dpi as u32)+padding;
+                point=POINT{x:rect.right-bx,y:rect.bottom-by};ScreenToClient(target,&mut point);
+            }
             ClientToScreen(target,&mut point);
             if !drag{LogicalToPhysicalPointForPerMonitorDPI(target,&mut point);}
+            let focus_point=if drag&&message.wParam!=0{let mut p=POINT{x:20,y:17};ClientToScreen(target,&mut p);Some(p)}else{None};
             SetThreadDpiAwarenessContext(previous);
+            let target_id=target as usize;
             std::thread::spawn(move||{
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 unsafe fn button(flags:u32){
                     let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;event.Anonymous.mi.dwFlags=flags;
                     assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
                 }
-                SetPhysicalCursorPos(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(60));button(MOUSEEVENTF_LEFTDOWN);
-                std::thread::sleep(std::time::Duration::from_millis(160));
-                if drag{for step in 1..=8{SetPhysicalCursorPos(point.x+step*12,point.y+step*6);std::thread::sleep(std::time::Duration::from_millis(30));}}
+                unsafe fn move_pointer(x:i32,y:i32){
+                    let mut event:INPUT=zeroed();event.r#type=INPUT_MOUSE;
+                    event.Anonymous.mi.dx=(((x-GetSystemMetrics(SM_XVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CXVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+                    event.Anonymous.mi.dy=(((y-GetSystemMetrics(SM_YVIRTUALSCREEN)) as i64*65535)/(GetSystemMetrics(SM_CYVIRTUALSCREEN)-1).max(1) as i64).clamp(0,65535) as i32;
+                    event.Anonymous.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+                    assert_eq!(SendInput(1,&event,std::mem::size_of::<INPUT>() as i32),1);
+                }
+                // A newly launched UI can be on top while Windows still
+                // denies foreground activation. Focus its EMPTY tab strip
+                // before measuring caption movement, away from the handle.
+                if let Some(p)=focus_point{move_pointer(p.x,p.y);button(MOUSEEVENTF_LEFTDOWN);button(MOUSEEVENTF_LEFTUP);std::thread::sleep(std::time::Duration::from_millis(300));}
+                move_pointer(point.x,point.y);std::thread::sleep(std::time::Duration::from_millis(100));
+                let hit_window=WindowFromPoint(point) as usize;let hit=GetAncestor(hit_window as HWND,GA_ROOT) as usize;
+                button(MOUSEEVENTF_LEFTDOWN);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                if drag{for step in 1..=8{move_pointer(point.x+step*if resizing{512}else{12},point.y+step*if resizing{512}else{6});std::thread::sleep(std::time::Duration::from_millis(60));}}
                 button(MOUSEEVENTF_LEFTUP);
-                if drag{println!("{}",serde_json::json!({"event":"drag-complete"}));io::stdout().flush().unwrap();}
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                if drag{println!("{}",serde_json::json!({"event":if resizing{"resize-complete"}else{"drag-complete"},
+                    "target":target_id,"hitRoot":hit,"hitWindow":hit_window,"x":point.x,"y":point.y}));io::stdout().flush().unwrap();}
             });
             continue;
         }

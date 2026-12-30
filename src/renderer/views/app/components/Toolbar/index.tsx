@@ -13,16 +13,26 @@ const onMenuClick = () => {
   ipcRenderer.send(`menu-toggle-${store.windowId}`);
 };
 
-const onDrag = (event: React.MouseEvent) => {
-  if (event.button !== 0) return;
-  event.preventDefault(); event.stopPropagation();
-  desktop.request(event.detail === 2 ? { action: 'window', operation: 'maximize' } : { action: 'move-window' })
-    .catch(error => { store.attachmentError = error.message; });
-};
-
 export const Toolbar = observer(() => {
+  const dragRef=React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(()=>{
+    const element=dragRef.current;if(!element)return undefined;
+    let previous='';
+    const update=()=>{
+      const r=element.getBoundingClientRect(),scale=window.devicePixelRatio;
+      if(r.width<=0||r.height<=0)return;
+      const region={right:Math.max(0,Math.round((window.innerWidth-r.right)*scale)),
+        top:Math.max(0,Math.round(r.top*scale)),width:Math.round(r.width*scale),height:Math.round(r.height*scale)};
+      const key=JSON.stringify(region);if(key===previous)return;previous=key;
+      desktop.request({action:'set-drag-region',region})
+        .catch(error=>{store.attachmentError=error.message;});
+    };
+    const observer=new ResizeObserver(update);observer.observe(element);if(element.parentElement)observer.observe(element.parentElement);
+    window.addEventListener('resize',update);
+    update();return()=>{observer.disconnect();window.removeEventListener('resize',update);};
+  });
   return (
-    <StyledToolbar onMouseDown={event => { if (event.target === event.currentTarget) onDrag(event); }}>
+    <StyledToolbar>
       <Tabbar />
       {store.attachmentError && (
         <AttachmentErrorButton type="button"
@@ -31,7 +41,7 @@ export const Toolbar = observer(() => {
           操作失败 · 查看
         </AttachmentErrorButton>
       )}
-      <WindowDragHandle title="拖动此处移动 Multrin 窗口" aria-label="移动主窗口" onMouseDown={onDrag}>
+      <WindowDragHandle ref={dragRef} title="拖动此处移动 Multrin 窗口" aria-label="移动主窗口">
         <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true" focusable="false">
           <circle cx="5" cy="4" r="1.5" /><circle cx="11" cy="4" r="1.5" />
           <circle cx="5" cy="9" r="1.5" /><circle cx="11" cy="9" r="1.5" />

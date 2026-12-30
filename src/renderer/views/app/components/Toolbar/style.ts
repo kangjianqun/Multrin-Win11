@@ -3,12 +3,17 @@ import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 
 export const AttachmentErrorButton = styled.button`
   -webkit-app-region: no-drag;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
 `;
 
 
 export const StyledToolbar = styled.div`
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
   position: relative;
   z-index: 100;
   display: flex;
@@ -21,7 +26,7 @@ export const StyledToolbar = styled.div`
 `;
 
 export const WindowDragHandle = styled.div`
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
   flex: 0 0 56px;
   height: 100%;
   display: flex;

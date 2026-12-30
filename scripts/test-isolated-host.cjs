@@ -59,10 +59,28 @@ app.whenReady().then(async()=>{
         originalDpi,sizingMode:sizingPair?.[index]||'free',originalClient:addon.inspectChildWindow(info.handle),sentinel:info.sentinel,processAwareness:info.processAwareness});
     }
     for(const normalClose of [false,true]) {
-    fs.rmSync(resultFile,{force:true});
+    for(const file of [resultFile,`${resultFile}.view`,`${resultFile}.go`])fs.rmSync(file,{force:true});
     const ui=spawn(executable,[...entryArguments,'--verify-isolated-host',`--verify-result=${resultFile}`,
       `--verify-foreign-windows=${JSON.stringify(roots)}`,`--verify-host-exit=${normalClose?'close':'crash'}`],{env:environment,stdio:'inherit',windowsHide:true});
     children.push(ui);
+    await until(()=>fs.existsSync(`${resultFile}.view`)||ended(ui),'empty UI did not become ready',20000);
+    assert(fs.existsSync(`${resultFile}.view`),'UI exited before showing the drag handle');
+    if(dpiPair) {
+      const empty=JSON.parse(fs.readFileSync(`${resultFile}.view`,'utf8'));assert.equal(empty.pid,ui.pid);
+      const before=addon.inspectChildWindow(empty.id),probe=children[1];
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('empty UI native drag timed out')),10000);
+        probe.once('message',value=>{clearTimeout(timer);console.log('Empty caption input',JSON.stringify(value));assert.equal(value.event,'drag-complete');resolve();});
+        probe.send({action:'drag-toolbar',target:empty.id,x:Math.round(empty.drag.x),y:Math.round(empty.drag.y)});
+      });
+      await until(()=>{const current=addon.inspectChildWindow(empty.id);return current.x!==before.x||current.y!==before.y;},'empty UI did not process physical caption dragging',5000);
+      const dragged=addon.inspectChildWindow(empty.id);
+      console.log('Empty caption drag geometry',JSON.stringify({before,dragged,point:empty.drag}));
+      assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
+        'six-dot dragging failed before any software was attached');
+      console.log('EMPTY UI REAL INPUT: native six-dot caption moved the original top-level window');
+    }
+    fs.writeFileSync(`${resultFile}.go`,'ready');
     await until(()=>fs.existsSync(resultFile)||ended(ui),'isolated application did not finish checks',60000);
     const result=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')):{};
     assert(result.ok,result.error||`UI exited before ready: ${ui.exitCode}`);
@@ -81,20 +99,42 @@ app.whenReady().then(async()=>{
     if(dpiPair&&!normalClose) {
       const selected=result.entries.find(entry=>addon.isWindowVisible(entry.id));
       assert(selected,'no visible software for input checks');const probe=children[roots.findIndex(root=>root.id===selected.id)];
-      const input=action=>new Promise((resolve,reject)=>{
+      const input=(action,data={})=>new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>{probe.removeListener('message',receive);reject(Error(`real input ${action} timed out`));},10000);
-        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action});
+        function receive(message){clearTimeout(timer);resolve(message);}probe.once('message',receive);probe.send({action,...data});
       });
       const before=addon.inspectChildWindow(Number(nativeHost.id));
-      assert.equal((await input('drag-toolbar')).event,'drag-complete');
-      await until(()=>{
-        const now=addon.inspectChildWindow(Number(nativeHost.id));return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;
-      },'dragging the REAL toolbar moved only the Electron child instead of the native root');
+      const region=result.dragRegion;assert(region&&region.width>0);
+      const captionInput=await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)});
+      console.log('Embedded caption input',JSON.stringify({region,...captionInput}));assert.equal(captionInput.event,'drag-complete');
+      await until(()=>{const current=addon.inspectChildWindow(Number(nativeHost.id));return current.x!==before.x||current.y!==before.y;},'native host did not process physical caption dragging',5000);
+      const dragged=addon.inspectChildWindow(Number(nativeHost.id));
+      console.log('Embedded caption drag geometry',JSON.stringify({before,dragged}));
+      assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
+        'dragging the REAL toolbar moved only the Electron child instead of the native root');
       const root=addon.inspectChildWindow(Number(nativeHost.id)),view=addon.inspectChildWindow(result.view);
       assert.equal(view.x,root.clientX);assert.equal(view.y,root.clientY);assert.equal(view.width,root.clientWidth);assert.equal(view.height,root.clientHeight);
       const click=await input('click');assert.equal(click.event,'click');
+      console.log('Client mouse coordinates',JSON.stringify(click));
       assert(Math.abs(click.x-click.cursorX)<=1&&Math.abs(click.y-click.cursorY)<=1,JSON.stringify(click));
       assert(Math.abs(click.x-24)<=1&&Math.abs(click.y-36)<=1,JSON.stringify(click));
+      assert(Math.abs(click.x-click.cachedX)<=1&&Math.abs(click.y-click.cachedY)<=1,
+        `cached game client origin changed after embedding: ${JSON.stringify(click)}`);
+      const sizing=selected.embedding.sizing;
+      if(sizing.fixed||(sizing.maxWidth>0&&sizing.maxWidth<1000000&&sizing.maxHeight>0&&sizing.maxHeight<1000000)) {
+        const bounded=addon.inspectChildWindow(Number(nativeHost.id));
+        const resizeInput=await input('resize-root');console.log('Root resize input',JSON.stringify(resizeInput));
+        assert.equal(resizeInput.event,'resize-complete');assert.equal(resizeInput.hitRoot,Number(nativeHost.id),'resize input missed the visible host border');
+        const attempted=addon.inspectChildWindow(Number(nativeHost.id));
+        const child=addon.inspectChildWindow(selected.id),viewport=addon.inspectChildWindow(selected.embedding.surface),scale=child.width/child.logicalWidth;
+        const maximumWidth=((sizing.fixed?sizing.width:sizing.maxWidth)+(sizing.frameWidth||0))*scale;
+        const maximumHeight=((sizing.fixed?sizing.height:sizing.maxHeight)+(sizing.frameHeight||0))*scale+viewport.y-attempted.clientY;
+        assert(Math.abs(attempted.clientWidth-maximumWidth)<=2,
+          `physical corner dragging missed software width: ${JSON.stringify({bounded,attempted,maximumWidth})}`);
+        assert(Math.abs(attempted.clientHeight-maximumHeight)<=2,
+          `physical corner dragging missed software height: ${JSON.stringify({bounded,attempted,maximumHeight})}`);
+        console.log('ROOT LIMIT: physical corner dragging stopped at the selected software maximum');
+      }
       console.log('REAL INPUT: six-dot toolbar dragged the native root; child mouse message and screen cursor map to the same client point');
     }
     let dialog;
