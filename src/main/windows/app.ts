@@ -240,8 +240,6 @@ export class AppWindow extends DesktopWindow {
         }
         if (container === this.selectedContainer) return;
         this.selectContainer(container);
-        // Synchronize highlight only; renderer must not send activation back.
-        emitRendererEvent(this.webContents, 'select-tab', container.id);
       } catch (error) {
         console.error('Cannot synchronize active window:', error);
       }
@@ -730,7 +728,6 @@ export class AppWindow extends DesktopWindow {
         setTimeout(selectWhenReady, 50); return;
       }
       this.selectContainer(container);
-      if (this.selectedContainer === container) emitRendererEvent(this.webContents, 'select-tab', container.id);
     };
     setTimeout(selectWhenReady, 50);
 
@@ -911,6 +908,10 @@ export class AppWindow extends DesktopWindow {
     try {
       if (previous) previous.hideWindows('switch');
       container.showWindows();
+      // Selection is authoritative here, including programmatic switches and
+      // cases where Windows does not deliver a foreground activation event.
+      // The renderer applies this without sending another activation request.
+      emitRendererEvent(this.webContents, 'select-tab', container.id);
     } catch (error) {
       this.selectedContainer = previous;
       // A failed switch must not leave both the old and new app hidden.

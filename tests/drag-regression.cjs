@@ -299,8 +299,18 @@ test('activation during hide/show cannot recurse into another switch', () => {
   f.app.containers = [a, b]; f.app.selectedContainer = a;
   f.app.selectContainer(b);
   assert.equal(shows, 1); assert.equal(f.app.selectedContainer, b);
-  assert.equal(f.sent.filter(item => item[0] === 'select-tab').length, 0);
+  assert.deepEqual(f.sent.filter(item => item[0] === 'select-tab'), [['select-tab', b.id]]);
   assert.equal(f.app.isSwitchingContainer, false);
+});
+test('programmatic switching updates renderer selection without a native activation event', () => {
+  const f = fixture();
+  const a = { id: 1, windows: [], hideWindows() {}, showWindows() {} };
+  const b = { id: 2, windows: [], hideWindows() {}, showWindows() {} };
+  f.app.containers = [a, b]; f.app.selectedContainer = a;
+  for (const target of [b, a, b]) f.app.selectContainer(target);
+  assert.equal(f.app.selectedContainer, b);
+  assert.deepEqual(f.sent.filter(item => item[0] === 'select-tab'),
+    [['select-tab', b.id], ['select-tab', a.id], ['select-tab', b.id]]);
 });
 test('failed switch restores the previous app and clears the switching guard', () => {
   const f = fixture(); let restored = 0;
