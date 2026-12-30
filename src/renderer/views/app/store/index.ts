@@ -20,7 +20,7 @@ export class Store {
 
   public windowId = 0;
 
-  public settings = { dark: false, bossKey: 'Control+L', childEmbedding: false };
+  public settings = { dark: false, bossKey: 'Control+L' };
 
   public mouse = {
     x: 0,

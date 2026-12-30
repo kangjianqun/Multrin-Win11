@@ -4,5 +4,5 @@
   "requireValidationBeforeInstaller": true,
   "singleChildEngine": true,
   "frameAndSizingChecks": true,
-  "attempt": 1
+  "attempt": 2
 }

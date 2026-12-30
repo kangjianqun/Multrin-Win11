@@ -60,15 +60,6 @@ export const QuickMenu = observer(({ onChangeTitleClick, onBossKeyClick }: { onC
             <MenuItemTitle>允许拖入窗口</MenuItemTitle>
             <Switch value={store.attachingEnabled} />
           </MenuItem>
-          <MenuItem style={{ height: 52 }} title="首次启用前需移出兼容模式标签。进入独立嵌入后，本窗口会保持该模式；关闭开关并重启可回到兼容模式。仍为实验功能，强制结束整个进程树可能丢失窗口。" onClick={() =>
-            ipcRenderer.send('set-child-embedding', !store.settings.childEmbedding)}>
-            <Icon as="span" aria-hidden="true" style={{ backgroundImage: 'none', filter: 'none', textAlign: 'center' }}>▣</Icon>
-            <MenuItemTitle>
-              <div>真实子窗口嵌入（实验）</div>
-              <div style={{ fontSize: 10, opacity: 0.8, marginTop: 3 }}>切回兼容模式需关闭开关并重启</div>
-            </MenuItemTitle>
-            <Switch value={store.settings.childEmbedding} />
-          </MenuItem>
         </MenuItems>
       </Content>
     </div>

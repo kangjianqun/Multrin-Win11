@@ -1,6 +1,6 @@
 export const DESKTOP_REQUEST = 'multrin:request';
 export const DESKTOP_EVENT = 'multrin:event';
-export interface AppSettings { dark: boolean; bossKey: string; childEmbedding: boolean; }
+export interface AppSettings { dark: boolean; bossKey: string; }
 export interface DesktopBootstrap {
   windowId: number;
   hostId: number;
@@ -15,7 +15,7 @@ export type DesktopCommand =
   | { action: 'select-tab' | 'detach-tab' | 'tab-menu'; id: number }
   | { action: 'hide-tab'; id: number; nextId?: number | null }
   | { action: 'toggle-menu' | 'show-hidden-tabs' | 'hide-to-tray' | 'change-icon' | 'get-title' }
-  | { action: 'set-attaching' | 'set-theme' | 'set-child-embedding'; value: boolean }
+  | { action: 'set-attaching' | 'set-theme'; value: boolean }
   | { action: 'set-title' | 'set-boss-key'; value: string }
   | { action: 'begin-recording' | 'end-recording' }
   | { action: 'window'; operation: 'minimize' | 'maximize' | 'close' };
@@ -35,7 +35,7 @@ export function isDesktopCommand(value: unknown): value is DesktopCommand {
     case 'change-icon': case 'get-title': case 'begin-recording': case 'end-recording': return true;
     case 'select-tab': case 'detach-tab': case 'tab-menu': return id(command.id);
     case 'hide-tab': return id(command.id) && (command.nextId == null || id(command.nextId));
-    case 'set-attaching': case 'set-theme': case 'set-child-embedding': return typeof command.value === 'boolean';
+    case 'set-attaching': case 'set-theme': return typeof command.value === 'boolean';
     case 'set-title': return typeof command.value === 'string' && command.value.trim().length > 0 && command.value.length <= 200;
     case 'set-boss-key': return typeof command.value === 'string' && command.value.length <= 128;
     case 'window': return ['minimize', 'maximize', 'close'].includes(String(command.operation));
