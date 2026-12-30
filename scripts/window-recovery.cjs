@@ -120,7 +120,11 @@ async function execute(command, addon) {
 function waitForParentExit(pid, stamp, addon) {
   return new Promise(resolve => {
     const timer = setInterval(() => {
-      if (stamp && addon.getProcessStamp(pid) !== stamp) { clearInterval(timer); resolve(); return; }
+      const current = stamp ? addon.getProcessStamp(pid) : '';
+      // An unavailable creation time can mean teardown/access is in flight.
+      // It does not prove process exit. Only a positive different identity or
+      // an OS-confirmed dead PID permits recovery to begin.
+      if (stamp && current && current !== stamp) { clearInterval(timer); resolve(); return; }
       try { process.kill(pid, 0); }
       catch (error) { if (error.code === 'ESRCH') { clearInterval(timer); resolve(); } }
     }, 300);
@@ -146,7 +150,14 @@ async function run(args) {
   if (entryIndex !== undefined) {
     const entry = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows[Number(entryIndex)];
     const native = require(modulePath).addon;
-    const result = await recoverOne(entry, native);
+    let result;
+    for (let attempt = 0; ; attempt++) {
+      try { result = await recoverOne(entry, native); break; }
+      catch (error) {
+        if (!entry.embedding || !/Child release SetParent/.test(error.message) || attempt >= 9) throw error;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    }
     log(`entry ${entry.id}: ${result || 'restored'}; ` + JSON.stringify(entry.embedding ? {
       expected: entry, current: native.isWindow(entry.id) ? native.initWindow(entry.id) : null,
       stamp: native.getProcessStamp(entry.processId), token: native.getChildWindowToken(entry.id),

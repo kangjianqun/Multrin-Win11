@@ -59,6 +59,15 @@ static bool multrinSurface(HWND surface, ULONG_PTR token) {
     return IsWindow(surface) && token != 0 &&
         reinterpret_cast<ULONG_PTR>(GetPropW(surface, multrinSurfaceTag)) == token;
 }
+static bool multrinWindowProcessAlive(HWND hwnd) {
+    if (!IsWindow(hwnd)) return false;
+    DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return false;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process) return GetLastError() != ERROR_INVALID_PARAMETER;
+    DWORD status = WaitForSingleObject(process, 0); CloseHandle(process);
+    return status != WAIT_OBJECT_0;
+}
 
 Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
     auto env = info.Env(); auto result = Napi::Object::New(env);
@@ -215,7 +224,7 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
             // type before retrying the documented desktop reparent operation.
             // This fallback is restricted to our tagged orphan, never a live
             // foreign parent or an unrelated HWND.
-            if (IsWindow(surface) || IsWindow(multrinHwnd(entry.Get("host"))) ||
+            if (multrinWindowProcessAlive(surface) || multrinWindowProcessAlive(multrinHwnd(entry.Get("host"))) ||
                 !multrinLong(hwnd, GWL_STYLE, original & ~WS_VISIBLE) || !multrinParent(hwnd, NULL)) return failed("SetParent");
         }
     }

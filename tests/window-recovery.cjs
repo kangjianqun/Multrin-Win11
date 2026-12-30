@@ -1,6 +1,6 @@
 const fs = require('fs'), path = require('path'), os = require('os'), assert = require('assert');
 const { spawn } = require('child_process');
-const { recoverOne } = require('../scripts/window-recovery.cjs');
+const { recoverOne, waitForParentExit } = require('../scripts/window-recovery.cjs');
 const vm = require('vm');
 const ts = require(process.env.MULTRIN_TYPESCRIPT || 'typescript');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -21,6 +21,13 @@ async function waitUntil(check) {
   await recoverOne({ id: 1, processId: 123 }, ignored);
   assert.equal(mutations, 0);
   console.log('PASS recovery ignores reused window handles belonging to another process');
+  let stampReads = 0, exited = false;
+  const parentExit = waitForParentExit(process.pid, 'known', {
+    getProcessStamp: () => ++stampReads < 3 ? '' : 'reused',
+  }).then(() => { exited = true; });
+  await delay(380); assert.equal(exited, false);
+  await parentExit;
+  console.log('PASS unavailable process stamps do not start recovery while the OS still reports the parent alive');
 
   const statePath = path.join(directory, 'state.json');
   fs.writeFileSync(statePath, JSON.stringify({ owner: 77, style: 0x80, visible: false, opacity: 0, bounds: {} }));
