@@ -32,6 +32,7 @@ export const Toolbar = observer(() => {
         </svg>
       </WindowDragHandle>
       <ToolbarButton
+        title="更多选项"
         icon={icons.more}
         size={18}
         style={{ marginRight: 16 }}

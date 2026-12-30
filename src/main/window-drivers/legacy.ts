@@ -1,11 +1,15 @@
 import { Window, addon } from 'node-window-manager';
 import { RecoveryWindow, WindowBounds, WindowCommand, WindowCommandTransport } from '../../shared/window/protocol';
 import { WindowDriver } from './driver';
+import { randomInt } from 'crypto';
+import type { NativeHost } from '../native-host';
+import { TOOLBAR_HEIGHT } from '~/renderer/views/app/constants/design';
 
 // Keep the third-party object behind a boundary. ProcessWindow owns business
 // state and no longer inherits native-library behavior or undocumented fields.
 export class LegacyWindowDriver implements WindowDriver {
   private readonly native: Window;
+  private embeddingHost: NativeHost;
 
   constructor(handle: number, private transport: WindowCommandTransport) {
     this.native = new Window(handle);
@@ -42,6 +46,35 @@ export class LegacyWindowDriver implements WindowDriver {
       shellStyle: addon.getWindowShellStyle(this.id), bounds: addon.getWindowBounds(this.id) };
   }
   public setShellStyle(style: number) { addon.setWindowShellStyle(this.id, style); }
+  public async prepareEmbedding(entry: RecoveryWindow, host?: NativeHost) {
+    if (!host || typeof addon.captureChildWindow !== 'function') {
+      throw new Error('当前原生模块不支持子窗口嵌入，请安装包含此功能的新版本');
+    }
+    // Capture and preflight are read-only; unsupported windows stay untouched.
+    const snapshot = addon.captureChildWindow(this.id, entry.host);
+    const token = randomInt(1, 0x7fffffff);
+    const surface = await host.createSurface(entry, token, TOOLBAR_HEIGHT);
+    if (!Number.isSafeInteger(surface) || surface <= 0) throw new Error('无法创建原生标签容器');
+    this.embeddingHost = host;
+    entry.embedding = { ...snapshot, surface, token, isolated: true,
+      hostProcessId: host.identity.process_id, hostStamp: host.identity.stamp };
+  }
+  public layoutSurface(entry: RecoveryWindow, toolbar: number) {
+    if (entry.embedding?.isolated) return; // The native owner lays out its own client area.
+    const embedding = entry.embedding;
+    if (!embedding || !addon.positionChildSurface(embedding.surface, entry.host, embedding.token, toolbar)) {
+      throw new Error('无法调整原生标签容器');
+    }
+  }
+  public destroySurface(entry: RecoveryWindow): void | Promise<void> {
+    if (entry.embedding?.isolated) {
+      if (!addon.isWindow(entry.embedding.surface) || addon.initWindow(entry.embedding.surface).processId !== entry.embedding.hostProcessId) return;
+      return this.embeddingHost.destroySurface(entry);
+    }
+    if (entry.embedding && !addon.destroyChildSurface(entry.embedding.surface, entry.embedding.token)) {
+      throw new Error('原生标签容器仍被使用');
+    }
+  }
   public showAsync(visible: boolean) { if (addon?.showHostedWindowAsync) addon.showHostedWindowAsync(this.id, visible); }
 
   public execute(command: WindowCommand, current?: () => boolean) {

@@ -19,3 +19,4 @@ work/
 
 # Standalone native prototype build outputs.
 native/window-service/target/
+native/window-host/target/

@@ -3,6 +3,7 @@ import styled, { css } from 'styled-components';
 import { transparency } from '~/renderer/constants';
 import { icons, TABS_PADDING } from '~/renderer/views/app/constants';
 import { centerIcon, body2 } from '~/shared/mixins';
+import { cssUrl } from '~/shared/utils/css-url';
 
 interface CloseProps {
   $visible: boolean;
@@ -13,7 +14,7 @@ export const StyledClose = styled.div<CloseProps>`
   right: 6px;
   height: 24px;
   width: 24px;
-  background-image: url('${icons.close}');
+  background-image: ${cssUrl(icons.close)};
   transition: 0.1s opacity, 0.2s filter;
   filter: ${(props: any) => (props.theme.dark ? 'invert(100%)' : 'none')};
   z-index: 10;
@@ -98,15 +99,13 @@ export const StyledTitle = styled.div<TitleProps>`
   `};
 `;
 
-export const StyledIcon = styled.div<{ $isIconSet: boolean }>`
+export const StyledIcon = styled.div`
+  width: 16px;
   height: 16px;
   min-width: 16px;
-  transition: 0.2s opacity, 0.2s min-width;
+  flex-shrink: 0;
+  opacity: 1;
   ${centerIcon()}
-  ${({ $isIconSet }: { $isIconSet: boolean }) => css`
-    min-width: ${$isIconSet ? 0 : 16}px;
-    opacity: ${$isIconSet ? 0 : 1};
-  `};
 `;
 
 interface ContentProps {

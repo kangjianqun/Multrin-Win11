@@ -23,6 +23,10 @@
   "npmRebuild": false,
   "extraResources": [
     {
+      "from": "native/window-host/target/release/multrin-window-host.exe",
+      "to": "multrin-window-host.exe"
+    },
+    {
       "from": "scripts/window-recovery.cjs",
       "to": "window-recovery.cjs"
     },

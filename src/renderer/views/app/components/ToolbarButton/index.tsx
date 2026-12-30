@@ -16,6 +16,7 @@ interface Props {
   children?: any;
   opacity?: number;
   autoInvert?: boolean;
+  title?: string;
 }
 
 export const ToolbarButton = observer(
@@ -31,6 +32,7 @@ export const ToolbarButton = observer(
     opacity = transparency.icons.inactive,
     autoInvert = true,
     style,
+    title,
   }: Props) => {
     style = { ...style };
 
@@ -39,6 +41,7 @@ export const ToolbarButton = observer(
         onClick={onClick}
         onMouseDown={onMouseDown}
         className={className}
+        title={title}
         style={style}
         ref={(r: HTMLDivElement) => {
           if (typeof divRef === 'function') {
@@ -48,7 +51,6 @@ export const ToolbarButton = observer(
         $disabled={disabled}
       >
         <Icon
-          style={{ backgroundImage: `url(${icon})` }}
           $size={size}
           $disabled={disabled}
           $opacity={opacity}

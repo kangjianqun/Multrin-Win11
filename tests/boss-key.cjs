@@ -31,6 +31,7 @@ const modules = {
     close() {}
   } },
   './verify-installed-app': { verifyInstalledApp() { throw Error('unexpected verification mode'); } },
+  './verify-isolated-host': { verifyIsolatedHost() { throw Error('unexpected verification mode'); } },
   fs: require('fs'),
   'node-window-manager': { addon: { getProcessStamp: () => 'test' }, windowManager: { getActiveWindow: () => ({ id: 1 }) } },
 };

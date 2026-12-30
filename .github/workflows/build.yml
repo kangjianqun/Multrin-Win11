@@ -1,6 +1,8 @@
-name: Build Windows installer
+name: Validate isolated host (no installer)
 
 on:
+  push:
+    branches: ['codex/isolated-host-check-1798598915644']
   workflow_dispatch:
     inputs:
       installer:
@@ -85,6 +87,18 @@ jobs:
 
       - name: Check real application before packaging
         run: node scripts/test-installed-app.cjs --source
+
+      - name: Build and test independent native host
+        run: |
+          cargo test --locked --manifest-path native/window-host/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path native/window-host/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Terminate the REAL Electron application; both original software HWNDs
+      # must survive and detach before their independent native parent closes.
+      - name: Check independent hosting after actual Electron termination
+        run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs
 
       - name: Build Windows x64 installer
         if: inputs.installer

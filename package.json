@@ -29,10 +29,11 @@
     "compile": "node scripts/compile.js",
     "lint": "npm run typecheck",
     "rebuild": "node scripts/rebuild-native.js",
-    "test": "node tests/drag-regression.cjs && node tests/tab-interaction.cjs && node tests/tab-close.cjs && node tests/boss-key.cjs && node tests/window-recovery.cjs && node tests/visibility-controller.cjs && node tests/window-executor.cjs && node tests/boss-key-recording.cjs && node tests/settings.cjs && node tests/scrollbar.cjs && node tests/compile-command.cjs && node tests/desktop-bridge.cjs && node tests/window-service.cjs && node tests/bootstrap.cjs",
-    "package-win-local": "npm run typecheck && npm run build && electron-builder --win --x64 --publish never",
+    "test": "node tests/drag-regression.cjs && node tests/tab-interaction.cjs && node tests/tab-close.cjs && node tests/boss-key.cjs && node tests/window-recovery.cjs && node tests/visibility-controller.cjs && node tests/window-executor.cjs && node tests/boss-key-recording.cjs && node tests/settings.cjs && node tests/scrollbar.cjs && node tests/compile-command.cjs && node tests/desktop-bridge.cjs && node tests/window-service.cjs && node tests/bootstrap.cjs && node tests/colors.cjs && node tests/recovery-journal.cjs && node tests/child-embedding.cjs && node tests/native-host.cjs",
+    "package-win-local": "npm run typecheck && npm run build && npm run build:host && electron-builder --win --x64 --publish never",
     "typecheck": "tsc --noEmit",
-    "test:renderer": "node tests/renderer-runtime.cjs"
+    "test:renderer": "node tests/renderer-runtime.cjs",
+    "build:host": "cargo build --locked --release --manifest-path native/window-host/Cargo.toml"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

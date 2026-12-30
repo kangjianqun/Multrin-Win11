@@ -23,9 +23,19 @@ module.exports = function patchWindowShell(directory) {
   }
   fs.copyFileSync(path.join(__dirname, '../native/window-shell.inc'),
     path.join(directory, 'lib/multrin-window-shell.inc'));
+  fs.copyFileSync(path.join(__dirname, '../native/window-child.inc'),
+    path.join(directory, 'lib/multrin-window-child.inc'));
+  fs.copyFileSync(path.join(__dirname, '../native/window-host-view.inc'),
+    path.join(directory, 'lib/multrin-window-host-view.inc'));
   for (const [name, fn] of Object.entries({ getProcessStamp: 'multrinProcessStamp',
     positionHostedWindow: 'multrinPositionWindow', activateHostedWindow: 'multrinActivateWindow',
-    allowHostedForeground: 'multrinAllowForeground' })) {
+    allowHostedForeground: 'multrinAllowForeground',
+    captureChildWindow: 'multrinCaptureChild', createChildSurface: 'multrinCreateSurface',
+    positionChildSurface: 'multrinPositionSurface', destroyChildSurface: 'multrinDestroySurface',
+    getChildWindowToken: 'multrinChildToken', attachChildWindow: 'multrinAttachChild',
+    layoutChildWindow: 'multrinLayoutChild', restoreChildWindow: 'multrinRestoreChild',
+    focusChildWindow: 'multrinFocusChild', inspectChildWindow: 'multrinInspectChild',
+    attachHostView: 'multrinAttachHostView', sealChildSurface: 'multrinSealSurface' })) {
     if (!source.includes(`exports.Set("${name}"`)) {
       source = source.replace(/Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/,
         match => `${match}\n    exports.Set("${name}", Napi::Function::New(env, ${fn}));`);

@@ -51,6 +51,21 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
   await until(() => contents.executeJavaScript(`!document.querySelector('#window-title')`), 'Escape did not cancel recording');
   host.menu.hide();
   console.log('[verify] checking hosted tabs');
+  const checkToolbar = async () => {
+    await until(() => host.webContents.executeJavaScript(`(() => {
+      const menu = document.querySelector('[title="更多选项"]');
+      return !!menu && menu.getBoundingClientRect().width > 0 && document.querySelectorAll('[data-tab-id]').length > 0;
+    })()`), 'main toolbar disappeared after adding a tab');
+    const imageLoaded = await host.webContents.executeJavaScript(`(async () => {
+      const icon = document.querySelector('[title="更多选项"]').firstElementChild;
+      const background = getComputedStyle(icon).backgroundImage;
+      if (!background.startsWith('url(')) return false;
+      const image = new Image();
+      image.src = background.slice(4, -1).replace(/^['"]|['"]$/g, '');
+      try { await image.decode(); return image.naturalWidth > 0; } catch { return false; }
+    })()`);
+    assert(imageLoaded, 'the real menu icon did not decode');
+  };
 
   let hostHides = 0;
   const hidden = () => { hostHides++; };
@@ -68,6 +83,7 @@ export async function verifyInstalledApp(host: any, controller: any, resultFile:
       host.attachNewContainer(container, window);
       await until(async () => host.selectedContainer === container, 'new probe did not become selected');
       assert(host.isVisible(), 'host disappeared while attaching');
+      await checkToolbar();
     }
     for (let index = 0; index < 6; index++) {
       host.selectContainer(containers[index % containers.length]);

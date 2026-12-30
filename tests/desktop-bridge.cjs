@@ -11,7 +11,7 @@ function load(file, modules = {}) {
 const protocol = load('src/shared/desktop.ts');
 for (const value of [null, {}, { action:'unknown' }, {action:'select-tab',id:0}, {action:'hide-tab',id:1,nextId:NaN},
   {action:'set-attaching',value:'true'}, {action:'set-title',value:' '}, {action:'set-title',value:'a'.repeat(201)},
-  {action:'window',operation:'destroy'}, {action:'set-boss-key',value:'a'.repeat(129)}]) assert.equal(protocol.isDesktopCommand(value),false);
+  {action:'set-child-embedding',value:1}, {action:'window',operation:'destroy'}, {action:'set-boss-key',value:'a'.repeat(129)}]) assert.equal(protocol.isDesktopCommand(value),false);
 console.log('PASS desktop command boundary rejects unsupported operations and malformed values');
 const ipc = new EventEmitter(), invocations = [];
 ipc.invoke = async (...args) => { invocations.push(args); return {ok:true}; };
@@ -57,6 +57,9 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   console.log('PASS asynchronous initialization waits for settings and returns the owning host');
   nativeIpc.on('select-window',(_event,id)=>calls.push(['select',id]));
   assert.equal((await request({action:'select-tab',id:999})).ok,false);
+  host.cancelPendingTab=id=>id===51;
+  assert.equal((await request({action:'detach-tab',id:51})).ok,true);
+  assert.equal((await request({action:'detach-tab',id:52})).ok,false);
   await assert.rejects(request({action:'select-tab',id:50},menu));
   await request({action:'select-tab',id:50}); assert(calls.some(call=>call[0]==='select'&&call[1]===50));
   await assert.rejects(request({action:'begin-recording'}));
@@ -67,6 +70,8 @@ load('src/preload/index.ts', {electron:{ipcRenderer:ipc, contextBridge:{exposeIn
   assert.equal(calls.at(-1)[0],main); assert.equal(calls.at(-1)[1],'tab-menu-action');
   await request({action:'window',operation:'minimize'},menu); assert(calls.includes('minimize'));
   await request({action:'hide-to-tray'}); assert(calls.includes('hide'));
+  settings.setChildEmbedding=async value=>{settings.object.childEmbedding=value;};
+  await request({action:'set-child-embedding',value:true},menu); assert.equal(settings.object.childEmbedding,true);
   stop(); assert.equal(handler,null);
   console.log('PASS native menus and window controls target their host and dispose the IPC handler');
 

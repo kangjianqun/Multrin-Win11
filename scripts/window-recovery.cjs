@@ -4,10 +4,14 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 async function recoverOne(entry, addon) {
-  if (!addon.isWindow(entry.id)) return;
+  if (!addon.isWindow(entry.id)) return 'gone';
   const current = addon.initWindow(entry.id);
-  if (current.processId !== entry.processId) return; // HWND was reused.
-  if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return;
+  if (current.processId !== entry.processId) return 'window-identity-changed'; // HWND was reused.
+  if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return 'process-identity-changed';
+  if (entry.embedding) {
+    if (!addon.restoreChildWindow(entry)) throw Error('Cannot detach embedded window; recovery record retained');
+    return 'child-restored';
+  }
   if (entry.auxiliary && !entry.restoreVisible) return;
   const owner = addon.getWindowOwner(entry.id);
   if (owner && owner !== entry.host && owner !== entry.owner) return;
@@ -30,10 +34,23 @@ function valid(entry, addon) {
 }
 
 async function execute(command, addon) {
+  if (!command || !['attach-child', 'layout-child', 'release', 'collect', 'activate', 'visibility'].includes(command.type)) {
+    throw Error('Unknown window command');
+  }
   const { entry } = command;
   if (!valid(entry, addon)) return { gone: true };
+  if (command.type === 'attach-child') {
+    if (!entry.embedding || !addon.attachChildWindow(entry)) throw Error('原生子窗口嵌入未完成，请移出后重试或关闭实验模式');
+    return true;
+  }
   if (command.type === 'release') {
     for (const item of [entry, ...(command.family || [])]) await recoverOne(item, addon);
+    return true;
+  }
+  if (entry.embedding && (addon.getChildWindowToken(entry.id) !== entry.embedding.token ||
+      addon.getWindowOwner(entry.id) !== entry.embedding.surface)) throw Error('嵌入窗口身份或父窗口已改变');
+  if (command.type === 'layout-child') {
+    if (!entry.embedding || !addon.layoutChildWindow(entry)) throw Error('Cannot lay out embedded window');
     return true;
   }
   if (command.type === 'collect') {
@@ -58,28 +75,42 @@ async function execute(command, addon) {
   if (command.type === 'activate') {
     const modal = (command.family || []).slice().reverse().find(item =>
       item.restoreVisible && valid(item, addon) && addon.isWindowVisible(item.id));
-    return addon.activateHostedWindow(modal ? modal.id : entry.id);
+    return modal ? addon.activateHostedWindow(modal.id) :
+      entry.embedding ? addon.focusChildWindow(entry) : addon.activateHostedWindow(entry.id);
   }
   const family = [entry, ...(command.family || [])].filter(item => valid(item, addon) &&
     (!command.visible || !item.auxiliary || item.restoreVisible));
   if (command.visible && command.opaque) {
     addon.setWindowOpacity(entry.id, 1); addon.toggleWindowTransparency(entry.id, false);
   }
-  if (command.visible && command.bounds) {
+  if (entry.embedding && command.visible && !addon.layoutChildWindow(entry)) throw Error('Cannot prepare child layout');
+  if (!entry.embedding && command.visible && command.bounds) {
     const current = addon.getWindowBounds(entry.id), bounds = command.bounds;
     if (['x', 'y', 'width', 'height'].some(key => current[key] !== bounds[key])) {
       if (!addon.positionHostedWindow(entry.id, bounds)) throw Error('Cannot prepare window bounds');
     }
   }
+  if (entry.embedding && command.visible && !addon.showHostedWindowAsync(entry.embedding.surface, true)) {
+    throw Error('Cannot show child surface');
+  }
   for (const item of family) {
     if (!addon.showHostedWindowAsync(item.id, command.visible)) throw Error('Cannot request window visibility');
   }
+  if (entry.embedding && !command.visible && !addon.showHostedWindowAsync(entry.embedding.surface, false)) {
+    throw Error('Cannot hide child surface');
+  }
   const deadline = Date.now() + 1500;
-  const layoutReady = () => !command.visible || !command.bounds ||
+  const layoutReady = () => !!entry.embedding || !command.visible || !command.bounds ||
     ['x', 'y', 'width', 'height'].every(key => Math.abs(addon.getWindowBounds(entry.id)[key] - command.bounds[key]) <= 2);
   while (family.some(item => valid(item, addon) && addon.isWindowVisible(item.id) !== command.visible) ||
       (valid(entry, addon) && !layoutReady())) {
-    if (Date.now() >= deadline) throw Error('Window visibility or layout timed out');
+    if (Date.now() >= deadline) {
+      const details = entry.embedding && typeof addon.inspectChildWindow === 'function' ? JSON.stringify({
+        root: addon.inspectChildWindow(entry.id), surface: addon.inspectChildWindow(entry.embedding.surface),
+        host: addon.inspectChildWindow(entry.host), visible: [entry.id, entry.embedding.surface, entry.host].map(id => addon.isWindowVisible(id)),
+      }) : '';
+      throw Error(`Window visibility or layout timed out${details ? `: ${details}` : ''}`);
+    }
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   if (!valid(entry, addon)) return { gone: true };
@@ -89,7 +120,11 @@ async function execute(command, addon) {
 function waitForParentExit(pid, stamp, addon) {
   return new Promise(resolve => {
     const timer = setInterval(() => {
-      if (stamp && addon.getProcessStamp(pid) !== stamp) { clearInterval(timer); resolve(); return; }
+      const current = stamp ? addon.getProcessStamp(pid) : '';
+      // An unavailable creation time can mean teardown/access is in flight.
+      // It does not prove process exit. Only a positive different identity or
+      // an OS-confirmed dead PID permits recovery to begin.
+      if (stamp && current && current !== stamp) { clearInterval(timer); resolve(); return; }
       try { process.kill(pid, 0); }
       catch (error) { if (error.code === 'ESRCH') { clearInterval(timer); resolve(); } }
     }, 300);
@@ -109,12 +144,77 @@ async function run(args) {
     process.on('disconnect', () => process.exit(0));
     return;
   }
+  if (args[0] === '--recover-native-host') {
+    const [, manifest, host, modulePath] = args;
+    if (!fs.existsSync(manifest)) throw Error('Native host recovery manifest missing');
+    const native = require(modulePath).addon;
+    const lock = `${manifest}.host-${host}.lock`, deadline = Date.now()+15000;
+    let locked = false;
+    while (!locked) {
+      try {
+        const file = fs.openSync(lock, 'wx');
+        fs.writeFileSync(file, JSON.stringify({ pid:process.pid, stamp:native.getProcessStamp(process.pid) }));
+        fs.closeSync(file); locked = true;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        try {
+          const owner = JSON.parse(fs.readFileSync(lock,'utf8'));
+          let gone = false; try { process.kill(owner.pid,0); } catch (error) { gone = error.code === 'ESRCH'; }
+          const current = native.getProcessStamp(owner.pid);
+          if (gone || (current && current !== owner.stamp)) { fs.unlinkSync(lock); continue; }
+        } catch (_) { /* An in-progress lock write is not proof of death. */ }
+        if (Date.now()>=deadline) throw Error('Native recovery already in progress');
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+    }
+    try {
+    const entries = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows;
+    const indices = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => String(entry.host) === host);
+    for (const {entry} of indices.filter(({entry})=>entry.embedding?.isolated)) {
+      const until = Date.now()+10000;
+      while (true) {
+        const writer = native.sealChildSurface(entry.embedding.surface,entry.embedding.token);
+        if (!writer) break;
+        let alive = true; try { process.kill(writer,0); } catch (error) { alive=error.code!=='ESRCH'; }
+        if (!alive) break;
+        if (Date.now()>=until) throw Error('An attachment writer is still active; native parent retained');
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+    }
+    const snapshot = `${manifest}.host-${host}.snapshot`;
+    fs.writeFileSync(`${snapshot}.tmp`,JSON.stringify({windows:indices.map(({entry})=>entry)}));
+    fs.renameSync(`${snapshot}.tmp`,snapshot);
+    const results = await Promise.all(indices.map((_, index) => new Promise(resolve => {
+      const child = spawn(process.execPath, [__filename, snapshot, 'recover', modulePath, String(index)], {
+        stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      });
+      const timer = setTimeout(() => child.kill(), 10000);
+      child.once('error', () => { clearTimeout(timer); resolve(false); });
+      child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
+    })));
+    // This manifest may still belong to a living UI managing other hosts.
+    // Never rewrite/unlink it here. The native host additionally verifies that
+    // every surface is empty before destroying its parent window.
+    if (!results.every(Boolean)) throw Error('Native host recovery incomplete; parent retained');
+    fs.unlinkSync(snapshot);
+    return;
+    } finally { if (locked) fs.unlinkSync(lock); }
+  }
   const [manifest, parent, modulePath, entryIndex] = args;
   const log = message => fs.appendFileSync(path.join(path.dirname(manifest), 'recovery.log'),
     `${new Date().toISOString()} ${message}\n`);
   if (entryIndex !== undefined) {
     const entry = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows[Number(entryIndex)];
-    await recoverOne(entry, require(modulePath).addon);
+    const native = require(modulePath).addon;
+    const result = await recoverOne(entry, native);
+    if (entry.embedding && result === 'gone' && entry.stamp && native.getProcessStamp(entry.processId) === entry.stamp) {
+      throw Error('Embedded window was destroyed while its process survived; automatic window recovery is impossible');
+    }
+    log(`entry ${entry.id}: ${result || 'restored'}; ` + JSON.stringify(entry.embedding ? {
+      expected: entry, current: native.isWindow(entry.id) ? native.initWindow(entry.id) : null,
+      stamp: native.getProcessStamp(entry.processId), token: native.getChildWindowToken(entry.id),
+      state: native.inspectChildWindow(entry.id), visible: native.isWindowVisible(entry.id),
+    } : {}));
     return;
   }
   const addon = require(modulePath).addon;
@@ -124,8 +224,15 @@ async function run(args) {
     JSON.parse(fs.readFileSync(manifest, 'utf8')).parentStamp, addon);
   fs.unlinkSync(`${manifest}.ready`);
   const entries = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows;
+  const delegated = entry => {
+    if (!entry.embedding?.isolated) return false;
+    // A surviving native host owns its recovery order. Concurrent recovery
+    // from the UI watchdog must not race it or close its active surfaces.
+    return parent !== 'recover' || addon.getProcessStamp(entry.embedding.hostProcessId) === entry.embedding.hostStamp;
+  };
   // One hung application must not prevent the other windows being recovered.
   const results = await Promise.all(entries.map((entry, index) => new Promise(resolve => {
+    if (delegated(entry) || (entry.auxiliary && entries.some(root => root.id === entry.root && delegated(root)))) { resolve(true); return; }
     const worker = spawn(process.execPath, [__filename, manifest, parent, modulePath, String(index)], {
       stdio: 'ignore', windowsHide: true,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -134,14 +241,27 @@ async function run(args) {
     worker.on('error', () => { clearTimeout(timer); resolve(false); });
     worker.on('exit', code => { clearTimeout(timer); resolve(code === 0); });
   })));
+  // An independent path must remain available even if a software window has
+  // stalled the native host's GUI thread and its timer cannot run.
+  const hosts = [...new Set(entries.filter(delegated).map(entry=>entry.host))];
+  const nativeResults = await Promise.all(hosts.map(host=>new Promise(resolve=>{
+    const worker=spawn(process.execPath,[__filename,'--recover-native-host',manifest,String(host),modulePath],{
+      stdio:'ignore',windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
+    });
+    const timer=setTimeout(()=>worker.kill(),30000);
+    worker.once('error',()=>{clearTimeout(timer);resolve(false);});
+    worker.once('exit',code=>{clearTimeout(timer);resolve(code===0);});
+  })));
   log(`parent exited; recovery ${results.filter(Boolean).length}/${entries.length}`);
-  if (results.every(Boolean)) fs.unlinkSync(manifest);
+  if (!results.every(Boolean) || !nativeResults.every(Boolean)) throw Error('Recovery incomplete; unresolved window records retained');
+  if (!entries.some(delegated)) fs.unlinkSync(manifest);
 }
 
 module.exports = { recoverOne, waitForParentExit, execute };
 if (require.main === module) run(process.argv.slice(2)).catch(error => {
   try {
-    fs.appendFileSync(path.join(path.dirname(process.argv[2]), 'recovery.log'),
+    const manifest = process.argv[2] === '--recover-native-host' ? process.argv[3] : process.argv[2];
+    fs.appendFileSync(path.join(path.dirname(manifest), 'recovery.log'),
       `${new Date().toISOString()} recovery failed: ${error.stack}\n`);
   } catch (_) {}
   process.exitCode = 1;

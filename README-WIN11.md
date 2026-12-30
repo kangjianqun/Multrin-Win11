@@ -18,6 +18,8 @@
 
 ## 本轮代码与构建
 
+**新增源码，尚未发布**：[真实子窗口嵌入实验模式](CHILD-EMBEDDING.md)。正常操作的 Windows 探针通过，宿主异常退出恢复未通过，默认关闭；当前安装包不包含这个入口。本轮没有构建新安装包。
+
 **1.3.1-win11.14 安装版已构建成功**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462/artifacts/18197493319) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52646100462)。解压 GitHub artifact 后运行 Multrin.exe。
 
 本版包含 Ctrl+1～Ctrl+9：按当前可见标签从左到右直接选择第 1～9 个，隐藏／正在关闭的标签不参与编号，Ctrl+9 是第九个；这些组合保留给标签切换，不能同时配置为老板键。

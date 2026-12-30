@@ -15,6 +15,7 @@ import {
 } from './style';
 import { shadeBlendConvert } from '../../utils';
 import { ipcRenderer } from '~/renderer/desktop';
+import { cssUrl } from '~/shared/utils/css-url';
 
 const removeTab = (tab: Tab) => () => {
   tab.close();
@@ -81,8 +82,8 @@ const Content = observer(({ tab }: { tab: Tab }) => {
     <StyledContent $collapsed={tab.isExpanded}>
       {tab.favicon !== '' && (
         <StyledIcon
-          $isIconSet={tab.favicon !== ''}
-          style={{ backgroundImage: `url(${tab.favicon})` }}
+          data-tab-icon="true"
+          style={{ backgroundImage: cssUrl(tab.favicon) }}
         />
       )}
       <StyledInput
@@ -141,6 +142,7 @@ const Overlay = observer(({ tab }: { tab: Tab }) => {
 export default observer(({ tab }: { tab: Tab }) => {
   return (
     <StyledTab
+      data-tab-id={tab.id}
       onDragOver={onDragOver(tab)}
       $selected={tab.isSelected}
       $hovered={tab.isHovered}

@@ -67,4 +67,12 @@ const loaded = settings => settings.isLoaded ? Promise.resolve() : new Promise(r
   f.settings.setBossKey('F9'); await f.settings.saving;
   assert.equal(f.disk().bossKey, 'F9');
   console.log('PASS a failed save preserves the previous file and later updates can still be saved');
+  assert.equal(f.settings.object.childEmbedding, false);
+  await f.settings.setChildEmbedding(true); assert.equal(f.disk().childEmbedding, true);
+  assert(f.sent.some(item => item[2].childEmbedding === true));
+  f = fixture('{"childEmbedding":true}'); await loaded(f.settings);
+  assert.equal(f.settings.object.childEmbedding, true);
+  f = fixture('{"childEmbedding":"true"}'); await loaded(f.settings);
+  assert.equal(f.settings.object.childEmbedding, false);
+  console.log('PASS child embedding defaults off, persists explicit opt-in and rejects malformed setting values');
 })().catch(error => { console.error(error); process.exitCode = 1; });

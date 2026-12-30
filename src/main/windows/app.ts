@@ -18,6 +18,8 @@ import { Container } from '../container';
 import { loadWindowIcon } from '../window-icon';
 import { iohook, appWindows, windowRecovery, windowExecutor, visibilityController } from '..';
 import { MenuWindow } from './menu';
+import { NativeHost } from '../native-host';
+import { randomInt } from 'node:crypto';
 
 const containsPoint = (bounds: any, point: any) => {
   return (
@@ -61,6 +63,9 @@ export class AppWindow extends DesktopWindow {
   private draggedContainer: Container;
   private captureFailure: Error;
   private mouseMoved = false;
+  private pendingAttachments = new Map<ProcessWindow, Container>();
+  private cancelledPendingTabs = new Set<number>();
+  private nativeHostStarting: Promise<NativeHost>;
 
   public constructor() {
     super({
@@ -77,6 +82,7 @@ export class AppWindow extends DesktopWindow {
 
     this.once('closed', () => {
       this.stopWindowCapturing();
+      if (!this.menu.isDestroyed()) this.menu.destroy();
       const index = appWindows.indexOf(this);
       if (index !== -1) appWindows.splice(index, 1);
     });
@@ -115,7 +121,10 @@ export class AppWindow extends DesktopWindow {
     this.on('minimize', () => this.releaseTabShortcuts());
 
     this.on('close', (event: any) => {
-      const hosted = this.containers.reduce((all, container) => all.concat(container.windows), [] as ProcessWindow[]);
+      const hosted = [...new Set([
+        ...this.containers.reduce((all, container) => all.concat(container.windows), [] as ProcessWindow[]),
+        ...Array.from(this.pendingAttachments?.keys() || []),
+      ])];
       if (!this.closePrepared && hosted.some(window => !!window.releaseForExit)) {
         event.preventDefault();
         if (this.releaseInProgress) return;
@@ -335,7 +344,7 @@ export class AppWindow extends DesktopWindow {
           this.draggedWindow.resizing = false;
 
           if (this.willAttachWindow) {
-            this.attachNewContainer(this.draggedContainer, this.draggedWindow);
+            await this.attachNewContainer(this.draggedContainer, this.draggedWindow);
           } else if (!this.detached && this.selectedContainer) {
             this.selectedContainer.rearrangeWindows();
           }
@@ -347,6 +356,44 @@ export class AppWindow extends DesktopWindow {
         this.resetDragState();
       }
     });
+  }
+
+  public ensureNativeHost(): Promise<NativeHost> {
+    if (this.isolatedHost) return Promise.resolve(this.isolatedHost);
+    if (this.nativeHostStarting) return this.nativeHostStarting;
+    if (this.containers.length) return Promise.reject(new Error('请先移出原有兼容模式标签，再拖入以启用独立嵌入'));
+    if (this.isDestroyed() || this.isClosing) return Promise.reject(new Error('主窗口正在关闭'));
+    const addon: any = require('node-window-manager').addon;
+    if (typeof addon.attachHostView !== 'function') return Promise.reject(new Error('独立承载界面支持缺失，请重建原生模块'));
+    const token = randomInt(1, 0x7fffffff);
+    const host = NativeHost.start({
+      executable: app.isPackaged ? resolve(process.resourcesPath, 'multrin-window-host.exe') :
+        resolve(app.getAppPath(), 'native/window-host/target/release/multrin-window-host.exe'),
+      parent: { id: String(this.getHandle()), process_id: process.pid, stamp: addon.getProcessStamp(process.pid) },
+      token, bounds: screen.dipToScreenRect(null, this.getBounds()), title: this.getTitle(),
+      icon: app.isPackaged ? resolve(process.resourcesPath, 'tray.ico') : resolve(app.getAppPath(), 'static/app-icons/icon.ico'),
+      recovery: { executable: process.execPath,
+        script: app.isPackaged ? resolve(process.resourcesPath, 'window-recovery.cjs') : resolve(app.getAppPath(),'scripts/window-recovery.cjs'),
+        module: resolve(app.getAppPath(), 'node_modules/node-window-manager/dist/index.js'),
+        manifest: windowRecovery.prepareManifest() },
+    });
+    host.on('diagnostic', message => windowRecovery.log(String(message)));
+    host.on('unavailable', error => windowRecovery.log(`native host unavailable: ${error.message}`));
+    const task = host.ready.then(async () => {
+      if (this.isDestroyed() || this.isClosing) throw new Error('主窗口正在关闭');
+      const view = this.getHandle();
+      if (!addon.attachHostView(view, host.id, token)) throw new Error('无法嵌入 Multrin 界面');
+      this.adoptHost(host);
+      await host.request({ type: 'view', identity: { id: String(view), process_id: process.pid, stamp: addon.getProcessStamp(process.pid) } });
+      this.menu.nativeWindow.setParentWindow(null);
+      const menuHandle = this.menu.getNativeWindowHandle();
+      addon.setWindowOwner(Number(menuHandle.readBigUInt64LE(0)), host.id);
+      await host.control('show');
+      return host;
+    }).catch(error => { host.end(); throw error; });
+    this.nativeHostStarting = task;
+    task.catch(() => { if (!this.isolatedHost) this.nativeHostStarting = undefined; });
+    return task;
   }
 
   private listen(emitter: any, event: string, listener: (...args: any[]) => void) {
@@ -364,7 +411,8 @@ export class AppWindow extends DesktopWindow {
   }
 
   private cancelPendingAttachment() {
-    if (this.draggedContainer && !this.containers.includes(this.draggedContainer)) {
+    if (this.draggedContainer && !this.containers.includes(this.draggedContainer) &&
+        !Array.from(this.pendingAttachments?.values() || []).includes(this.draggedContainer)) {
       emitRendererEvent(this.webContents, 'remove-tab', this.draggedContainer.id);
     }
     this.draggedContainer = null;
@@ -565,7 +613,14 @@ export class AppWindow extends DesktopWindow {
   private findHostedContainer(windowId: number) {
     return this.containers.find((container) =>
       container.windows.some((window) => window.id === windowId),
-    );
+    ) || Array.from(this.pendingAttachments?.entries() || []).find(([window]) => window.id === windowId)?.[1];
+  }
+
+  public cancelPendingTab(id: number) {
+    if (!Array.from(this.pendingAttachments?.values() || []).some(container => container.id === id)) return false;
+    if (!this.cancelledPendingTabs) this.cancelledPendingTabs = new Set();
+    this.cancelledPendingTabs.add(id);
+    return true;
   }
 
   public prepareContainer(window: ProcessWindow, dragged = true) {
@@ -587,7 +642,7 @@ export class AppWindow extends DesktopWindow {
     return container;
   }
 
-  public attachNewContainer(container: Container, win: ProcessWindow) {
+  public attachNewContainer(container: Container, win: ProcessWindow): void | Promise<void> {
     if (this.isDestroyed() || this.isClosing) { this.cancelPendingAttachment(); return; }
     if (!container || !win || !win.isWindow()) throw new Error('Window no longer exists');
     if (container.windows.length !== 1 || container.windows[0].id !== win.id) {
@@ -601,8 +656,9 @@ export class AppWindow extends DesktopWindow {
       this.willAttachWindow = false;
       return;
     }
+    let attachment: void | Promise<void>;
     {
-      try { win.attachToHost(); }
+      try { attachment = win.attachToHost(); }
       catch (error) {
         try {
           Promise.resolve(win.detach(true)).catch(cleanupError => windowRecovery.log(`attachment rollback failed: ${cleanupError.message}`));
@@ -611,8 +667,50 @@ export class AppWindow extends DesktopWindow {
       }
     }
 
+    if (attachment) {
+      if (!this.pendingAttachments) this.pendingAttachments = new Map();
+      this.pendingAttachments.set(win, container);
+      this.willAttachWindow = false;
+      return attachment.then(() => {
+        // close() has already queued a release behind this attach operation.
+        if (this.isDestroyed() || this.isClosing) return undefined;
+        if (this.cancelledPendingTabs?.has(container.id)) {
+          // A fast tab-close can arrive while the watchdog/native attach is
+          // pending. Keep ownership until detach acknowledges, without ever
+          // displaying or selecting this cancelled tab.
+          this.containers.push(container);
+          return container.removeWindow(win.id, true);
+        }
+        this.finishAttachment(container, win);
+        return undefined;
+      }).catch(async error => {
+        // Keep a live reference until rollback is acknowledged. If rollback
+        // fails, retain a retryable tab and block unsafe host destruction.
+        try {
+          await win.detach(true);
+          emitRendererEvent(this.webContents, 'remove-tab', container.id);
+        } catch (rollbackError) {
+          if (!this.containers.includes(container)) this.containers.push(container);
+          this.restoreFailedDetach(container, rollbackError);
+        }
+        this.reportAttachmentError(error);
+      }).finally(() => {
+        this.pendingAttachments.delete(win);
+        this.cancelledPendingTabs?.delete(container.id);
+      });
+    }
+
+    this.finishAttachment(container, win);
+  }
+
+  private finishAttachment(container: Container, win: ProcessWindow) {
+
     this.containers.push(container);
     this.willAttachWindow = false;
+    if (this.isBossHidden) {
+      if (!this.selectedContainer) this.selectedContainer = container;
+      this.publishHiddenState();
+    }
 
     try {
       container.rearrangeWindows();
@@ -626,18 +724,22 @@ export class AppWindow extends DesktopWindow {
       throw error;
     }
 
-    setTimeout(() => {
-      if (!this.isDestroyed() && !this.isClosing && this.containers.includes(container)) {
-        this.selectContainer(container);
+    const selectWhenReady = () => {
+      if (this.isDestroyed() || this.isClosing || !this.containers.includes(container) || this.isBossHidden) return;
+      if (this.isSwitchingContainer || (visibilityController && visibilityController.busy)) {
+        setTimeout(selectWhenReady, 50); return;
       }
-    }, 50);
+      this.selectContainer(container);
+      if (this.selectedContainer === container) emitRendererEvent(this.webContents, 'select-tab', container.id);
+    };
+    setTimeout(selectWhenReady, 50);
 
     this.controlShortcuts(win.id);
   }
 
   public addTabWithWindow(win: ProcessWindow) {
     const container = this.prepareContainer(win, false);
-    this.attachNewContainer(container, win);
+    return this.attachNewContainer(container, win);
   }
 
   public getContentArea() {
@@ -734,6 +836,11 @@ export class AppWindow extends DesktopWindow {
   public get isClosing() { return !!(this.releaseInProgress || this.closePrepared); }
 
   public async setHostVisibility(visible: boolean) {
+    if (this.isolatedHost) {
+      const result = await this.isolatedHost.control(visible ? 'show' : 'hide');
+      if (result.visible !== visible) throw new Error('独立承载显隐未确认');
+      return result;
+    }
     const addon: any = require('node-window-manager').addon;
     const result = await windowExecutor.run({ type: 'visibility', visible, entry: {
       id: this.getHandle(), processId: process.pid, stamp: addon.getProcessStamp(process.pid),
@@ -749,7 +856,8 @@ export class AppWindow extends DesktopWindow {
     }
     const addon: any = require('node-window-manager').addon;
     return windowExecutor.run({ type: 'activate', entry: { id: this.getHandle(),
-      processId: process.pid, stamp: addon.getProcessStamp(process.pid) } });
+      processId: this.isolatedHost?.identity.process_id || process.pid,
+      stamp: this.isolatedHost?.identity.stamp || addon.getProcessStamp(process.pid) } });
   }
 
   private publishHiddenState() {
@@ -847,6 +955,7 @@ export class AppWindow extends DesktopWindow {
   }
 
   public getHandle = () => {
+    if (this.isolatedHost) return this.isolatedHost.id;
     const buffer = this.getNativeWindowHandle();
     const handle = buffer.length >= 8 ? Number(buffer.readBigUInt64LE(0)) : buffer.readUInt32LE(0);
     if (!Number.isSafeInteger(handle) || handle <= 0) throw new Error('无法安全表示窗口句柄');

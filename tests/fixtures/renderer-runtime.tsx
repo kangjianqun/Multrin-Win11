@@ -35,18 +35,22 @@ export async function verify() {
 
   for (const dark of [false, true]) {
     store.settings.dark = dark; menuStore.settings.dark = dark;
+    first.setIcon(new Uint8Array([137, 80, 78, 71]));
     const sheet = new ServerStyleSheet();
     try {
       const main = renderToString(sheet.collectStyles(<MainApp />));
       const menu = renderToString(sheet.collectStyles(<MenuApp />));
       const css = sheet.getStyleTags();
       assert(main.includes('最小化') && main.includes('最大化或还原'));
+      assert(main.includes('Alpha') && main.includes('data-tab-id="101"'));
+      assert(main.includes('data-tab-icon="true"') && main.includes('更多选项'));
       assert(menu.includes('老板键设置') && menu.includes('允许拖入窗口'));
       assert(!/\$(visible|color)|background-\$color/.test(css));
       assert(!/ (isClosing|selected|hovered|activated|autoInvert)=/.test(main + menu));
       assert(css.includes('-webkit-app-region:no-drag'));
     } finally { sheet.seal(); }
   }
+  first.setIcon(new Uint8Array());
   dispose();
   console.log('PASS actual React 19 and styled-components 6 render both themes without leaking style props');
 }

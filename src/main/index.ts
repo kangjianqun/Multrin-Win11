@@ -14,11 +14,13 @@ import { WindowExecutor } from './window-executor';
 import { VisibilityController } from './visibility-controller';
 import { mkdirSync, writeFileSync } from 'fs';
 import { verifyInstalledApp } from './verify-installed-app';
+import { verifyIsolatedHost } from './verify-isolated-host';
 
 app.name = 'Multrin';
 
 
-const verifyMode = app.commandLine && app.commandLine.hasSwitch('verify-window-control');
+const isolatedVerify = app.commandLine && app.commandLine.hasSwitch('verify-isolated-host');
+const verifyMode = app.commandLine && (app.commandLine.hasSwitch('verify-window-control') || isolatedVerify);
 const dataPath = verifyMode ? resolve(app.getPath('temp'), `multrin-verify-${process.pid}`) : resolve(homedir(), '.multrin');
 if (verifyMode) mkdirSync(dataPath, { recursive: true });
 app.setPath('userData', dataPath);
@@ -158,8 +160,9 @@ const initializeApp = () => {
   if (verifyMode) {
     console.log('[verify] checking real host');
     const resultFile = app.commandLine.getSwitchValue('verify-result') || resolve(dataPath, 'verification.json');
-    verifyInstalledApp(appWindows[0], visibilityController, resultFile).then(() => {
-      windowExecutor.close(); app.exit(0);
+    const verification = isolatedVerify ? verifyIsolatedHost : verifyInstalledApp;
+    verification(appWindows[0], visibilityController, resultFile).then(() => {
+      if (!isolatedVerify) { windowExecutor.close(); app.exit(0); }
     }).catch(error => {
       windowRecovery.log(error.stack); writeFileSync(resultFile, JSON.stringify({ ok: false, error: error.stack }));
       windowExecutor.close(); app.exit(1);

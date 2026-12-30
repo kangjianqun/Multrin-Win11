@@ -1,6 +1,7 @@
 import styled, { css } from 'styled-components';
 import { centerIcon } from '~/shared/mixins';
 import { icons } from '../../constants';
+import { cssUrl } from '~/shared/utils/css-url';
 
 export const Info = styled.div<{ $visible: boolean }>`
   position: absolute;
@@ -38,7 +39,7 @@ export const Icon = styled.div`
   ${centerIcon(64)};
   width: 100%;
   height: 96px;
-  background-image: url(${icons.dropWindow});
+  background-image: ${cssUrl(icons.dropWindow)};
   transition: 0.2s filter;
   filter: ${(props: any) => (props.theme.dark ? 'invert(100%)' : 'none')};
 `;

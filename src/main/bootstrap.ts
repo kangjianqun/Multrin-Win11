@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 // Install diagnostic failure reporting before loading any native dependency.
 // Normal launches retain Electron's standard exception handling.
-const verifying = app.commandLine.hasSwitch('verify-window-control');
+const verifying = app.commandLine.hasSwitch('verify-window-control') || app.commandLine.hasSwitch('verify-isolated-host');
 const fail = (error: unknown) => {
   const detail = error instanceof Error ? error.stack || error.message : String(error);
   console.error('[verify] startup failure:', detail);

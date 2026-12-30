@@ -1,5 +1,6 @@
 import styled, { css } from 'styled-components';
 import { centerIcon, getLetterSpacing } from '~/shared/mixins';
+import { cssUrl } from '~/shared/utils/css-url';
 
 export const Line = styled.div`
   height: 1px;
@@ -50,7 +51,7 @@ export const Icon = styled.div<{ $icon?: string }>`
   ${centerIcon()};
   opacity: 0.8;
   ${({ $icon, theme }: { $icon?: string; theme?: any }) => css`
-    background-image: url(${$icon});
+    background-image: ${$icon ? cssUrl($icon) : 'none'};
     filter: ${theme.dark ? 'invert(100%)' : 'none'};
   `};
 `;

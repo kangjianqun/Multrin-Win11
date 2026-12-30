@@ -23,6 +23,7 @@ export const ipcRenderer = {
     else if (channel === 'show-tab-menu') command = { action: 'tab-menu', id: args[0] };
     else if (channel === 'hide-to-tray') command = { action: 'hide-to-tray' };
     else if (channel === 'save-settings') command = { action: 'set-theme', value: JSON.parse(args[0].settings).dark };
+    else if (channel === 'set-child-embedding') command = { action: 'set-child-embedding', value: args[0] };
     else if (/^menu-toggle-\d+$/.test(channel)) command = { action: 'toggle-menu' };
     else if (/^toggle-attaching-\d+$/.test(channel)) command = { action: 'set-attaching', value: args[0] };
     else if (/^change-icon-\d+$/.test(channel)) command = { action: 'change-icon' };

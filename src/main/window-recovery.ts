@@ -22,22 +22,32 @@ export class WindowRecovery {
     } catch (_) {}
   }
 
-  private save() {
+  private save(windows: Map<number, RecoveryWindow>) {
     mkdirSync(this.directory, { recursive: true });
     const temporary = `${this.manifest}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ parentStamp: this.parentStamp, windows: Array.from(this.windows.values()) }));
+    writeFileSync(temporary, JSON.stringify({ parentStamp: this.parentStamp, windows: Array.from(windows.values()) }));
     renameSync(temporary, this.manifest);
+  }
+
+  public prepareManifest() {
+    this.save(this.windows);
+    return this.manifest;
   }
 
   public track(window: RecoveryWindow) {
     if ([this.script, this.modulePath].some(file => typeof file !== 'string' || !isAbsolute(file) || !existsSync(file))) {
       throw new Error('窗口恢复程序路径无效，请重新安装修复版本');
     }
-    if (!Number.isInteger(window.processId) || window.processId <= 0) {
+    if (!Number.isSafeInteger(window.id) || window.id <= 0 || !Number.isInteger(window.processId) || window.processId <= 0) {
       throw new Error('Cannot record window process for recovery');
     }
-    this.windows.set(window.id, window);
-    this.save();
+    const next = new Map(this.windows);
+    next.set(window.id, { ...window, bounds: { ...window.bounds },
+      ...(window.embedding ? { embedding: { ...window.embedding } } : {}) });
+    // Commit memory only after replacing the durable manifest. A failed write
+    // must leave both the previous registration and the watchdog intact.
+    this.save(next);
+    this.windows = next;
     if (!this.worker) {
       if (existsSync(`${this.manifest}.ready`)) unlinkSync(`${this.manifest}.ready`);
       const worker = spawn(process.execPath, [this.script, this.manifest,
@@ -56,12 +66,14 @@ export class WindowRecovery {
   }
 
   public forget(id: number) {
-    let removed = this.windows.delete(id);
-    for (const [key, window] of this.windows) if (window.root === id) {
-      this.windows.delete(key); removed = true;
+    const next = new Map(this.windows);
+    let removed = next.delete(id);
+    for (const [key, window] of next) if (window.root === id) {
+      next.delete(key); removed = true;
     }
     if (removed) {
-      this.save();
+      this.save(next);
+      this.windows = next;
       if (!this.windows.size && this.worker) {
         this.worker.kill();
         this.worker = null;
