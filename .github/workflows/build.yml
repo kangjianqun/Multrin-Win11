@@ -1,8 +1,6 @@
-name: Validate embedded input and activation
+name: Build Windows installer
 
 on:
-  push:
-    branches: [codex/input-activation-check]
   workflow_dispatch:
     inputs:
       installer:
