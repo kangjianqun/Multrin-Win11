@@ -438,7 +438,7 @@ export class AppWindow extends DesktopWindow {
     console.error('Window attachment failed:', error);
     const detail = error && error.message ? error.message : '未知错误';
     windowRecovery.log(`attachment failed: ${detail}`);
-    emitRendererEvent(this.webContents, 'attachment-error', `添加窗口失败：${detail}`);
+    if (!this.isDestroyed() && !this.isClosing) emitRendererEvent(this.webContents, 'attachment-error', `添加窗口失败：${detail}`);
   }
 
   private controlShortcuts(id: number) {
@@ -688,7 +688,7 @@ export class AppWindow extends DesktopWindow {
         // fails, retain a retryable tab and block unsafe host destruction.
         try {
           await win.detach(true);
-          emitRendererEvent(this.webContents, 'remove-tab', container.id);
+          if (!this.isDestroyed()) emitRendererEvent(this.webContents, 'remove-tab', container.id);
         } catch (rollbackError) {
           if (!this.containers.includes(container)) this.containers.push(container);
           this.restoreFailedDetach(container, rollbackError);

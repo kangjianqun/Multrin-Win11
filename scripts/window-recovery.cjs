@@ -10,6 +10,19 @@ async function recoverOne(entry, addon) {
   if (entry.stamp && addon.getProcessStamp(entry.processId) !== entry.stamp) return 'process-identity-changed';
   if (entry.embedding) {
     if (!addon.restoreChildWindow(entry)) throw Error('Cannot detach embedded window; recovery record retained');
+    if (addon.getChildWindowToken(entry.id)===0) return 'already-independent';
+    const deadline=Date.now()+2000;let stable=Date.now();
+    while(Date.now()-stable<150) {
+      if(!valid(entry,addon))return 'gone';
+      if(addon.getChildWindowToken(entry.id)!==entry.embedding.token)throw Error('Child release identity changed');
+      if(!addon.isWindowVisible(entry.id)) {
+        if(!addon.showHostedWindowAsync(entry.id,true))throw Error('Cannot finish child visibility');
+        stable=Date.now();
+      }
+      if(Date.now()>=deadline)throw Error('Child release visibility did not settle');
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+    if(!addon.finishChildRelease(entry))throw Error('Child release final acknowledgement failed');
     return 'child-restored';
   }
   if (entry.visibilityOnly) {
@@ -65,6 +78,8 @@ async function execute(command, addon) {
   }
   if (entry.embedding && (addon.getChildWindowToken(entry.id) !== entry.embedding.token ||
       addon.getWindowOwner(entry.id) !== entry.embedding.surface)) throw Error('嵌入窗口身份或父窗口已改变');
+  if(entry.embedding?.isolated && addon.isChildSurfaceSealed(entry.embedding.surface,entry.embedding.token))
+    throw Error('独立承载正在恢复，已停止常规窗口操作');
   if (command.type === 'layout-child') {
     if (!entry.embedding || !addon.layoutChildWindow(entry)) throw Error('Cannot lay out embedded window');
     return true;
@@ -84,7 +99,7 @@ async function execute(command, addon) {
         roots.add(id); added = true;
         result.push({ id, processId: info.processId, stamp: addon.getProcessStamp(info.processId),
           owner: hostedDialog ? 0 : owner, host: entry.host, root: entry.id, auxiliary: true,
-          ...(hostedDialog?{visibilityOnly:true}:{}),
+          ...(entry.embedding?.isolated?{visibilityOnly:true}:{}),
           restoreVisible: addon.isWindowVisible(id), shellStyle: addon.getWindowShellStyle(id),
           bounds: addon.getWindowBounds(id) });
       }
@@ -191,8 +206,10 @@ async function run(args) {
     const entries = JSON.parse(fs.readFileSync(manifest, 'utf8')).windows;
     const indices = entries.map((entry, index) => ({ entry, index })).filter(({ entry }) => String(entry.host) === host);
     const members=new Set([Number(host),...indices.map(({entry})=>entry.id)]);
+    const first=indices.find(({entry})=>entry.embedding?.isolated)?.entry;
     const uiPid=Number(args[4]||0),hostPid=native.initWindow(Number(host)).processId;
-    const candidates=native.getWindows();
+    const expectedPid=Number(args[5]||first?.embedding.hostProcessId||0),expectedStamp=args[6]||first?.embedding.hostStamp;
+    const candidates=expectedPid && hostPid===expectedPid && native.getProcessStamp(expectedPid)===expectedStamp ? native.getWindows() : [];
     for(let pass=0;pass<8;pass++) {
       let added=false;
       for(const id of candidates) {
@@ -283,7 +300,8 @@ async function run(args) {
   const hosts = [...new Set(entries.filter(delegated).map(entry=>entry.host))];
   const nativeResults = await Promise.all(hosts.map(host=>new Promise(resolve=>{
     const uiPid=Number(path.basename(manifest).split('-')[0]);
-    const worker=spawn(process.execPath,[__filename,'--recover-native-host',manifest,String(host),modulePath,String(uiPid)],{
+    const identity=entries.find(entry=>entry.host===host && entry.embedding?.isolated).embedding;
+    const worker=spawn(process.execPath,[__filename,'--recover-native-host',manifest,String(host),modulePath,String(uiPid),String(identity.hostProcessId),identity.hostStamp],{
       stdio:'ignore',windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
     });
     const timer=setTimeout(()=>worker.kill(),30000);

@@ -27,6 +27,14 @@ export function nativeHandle(value: string) {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(id) || id <= 0) throw new Error('独立承载句柄无效');
   return id;
 }
+function recoverIndependently(options: NativeHostOptions, identity: HostIdentity) {
+  const worker=spawn(options.recovery.executable,[options.recovery.script,'--recover-native-host',
+    options.recovery.manifest,identity.id,options.recovery.module,String(options.parent.process_id),
+    String(identity.process_id),identity.stamp],{
+    detached:true,windowsHide:true,stdio:'ignore',env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
+  });
+  worker.on('error',()=>{});worker.unref();
+}
 
 // This process owns live software windows. Transport failure MUST NOT kill it.
 // EOF tells the host to seal attachment and release apps through its own
@@ -48,7 +56,8 @@ export class NativeHost extends EventEmitter {
     }
     return new NativeHost(spawn(options.executable, [], { detached: true, windowsHide: true, stdio: 'pipe' }), options);
   }
-  constructor(private child: ChildProcessWithoutNullStreams, options: NativeHostOptions, private timeout = 5000) {
+  constructor(private child: ChildProcessWithoutNullStreams, private options: NativeHostOptions, private timeout = 5000,
+    private recover: typeof recoverIndependently = recoverIndependently) {
     super();
     child.stdout.on('data', data => this.receive(this.decoder.write(data)));
     child.stderr.on('data', data => this.emit('diagnostic', String(data).slice(-4096)));
@@ -133,6 +142,7 @@ export class NativeHost extends EventEmitter {
     if (this.stopped) return; this.stopped = true;
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     this.pending.clear(); this.child.stdin.end();
+    if(this.identity)try{this.recover(this.options,this.identity);}catch(error){this.emit('diagnostic',String(error));}
     this.emit('unavailable', error);
   }
 }

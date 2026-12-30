@@ -28,19 +28,31 @@ app.whenReady().then(async()=>{
       });
       roots.push({id:info.handle,processId:info.processId,stamp:addon.getProcessStamp(info.processId)});
     }
+    for(const normalClose of [false,true]) {
+    fs.rmSync(resultFile,{force:true});
     const ui=spawn(process.execPath,[path.resolve(__dirname,'..'),'--verify-isolated-host',`--verify-result=${resultFile}`,
-      `--verify-foreign-windows=${JSON.stringify(roots)}`],{env:environment,stdio:'inherit',windowsHide:true});
+      `--verify-foreign-windows=${JSON.stringify(roots)}`,`--verify-host-exit=${normalClose?'close':'crash'}`],{env:environment,stdio:'inherit',windowsHide:true});
     children.push(ui);
     await until(()=>fs.existsSync(resultFile)||ended(ui),'isolated application did not finish checks',60000);
     const result=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')):{};
     assert(result.ok,result.error||`UI exited before ready: ${ui.exitCode}`);
     nativeHost=result.host;
-    assert.notEqual(nativeHost.process_id,ui.pid); assert(addon.isWindow(Number(nativeHost.id)));
-    for(const entry of result.entries) {
+    assert.notEqual(nativeHost.process_id,ui.pid);
+    for(const entry of normalClose?[]:result.entries) {
       assert(addon.isWindow(entry.id));assert.equal(addon.getChildWindowToken(entry.id),entry.embedding.token);
     }
     console.log('Production isolated host passed sibling branches, resize, maximize, switching, boss visibility and close guards');
-    ui.kill(); await until(()=>ended(ui),'Electron process did not terminate');
+    let dialog;
+    if(!normalClose) {
+      dialog=await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('owned dialog did not start')),10000);
+        children[0].once('message',value=>{clearTimeout(timer);resolve(value);});
+        children[0].send({action:'create-dialog'});
+      });
+      assert(addon.isWindow(dialog.handle));
+      ui.kill();
+    }
+    await until(()=>ended(ui),'Electron process did not terminate');
     await until(()=>result.entries.every(entry=>addon.isWindow(entry.id)&&addon.getChildWindowToken(entry.id)===0&&
       addon.isWindowVisible(entry.id)&&addon.getWindowOwner(entry.id)===(entry.owner||0)),
       'software windows were lost or not detached after Electron termination',20000);
@@ -52,7 +64,13 @@ app.whenReady().then(async()=>{
       assert.equal(state.exStyle,entry.embedding.exStyle);
     }
     await until(()=>!addon.isWindow(Number(nativeHost.id)),'native host did not close after software release');
-    console.log('ACTUAL ELECTRON TERMINATION: both software processes and original HWNDs survived; styles, ownership and visibility restored before native host exit');
+    if(dialog) {
+      assert(addon.isWindow(dialog.handle));assert(addon.isWindowVisible(dialog.handle));
+      assert.notEqual(addon.getWindowOwner(dialog.handle),Number(nativeHost.id));
+    }
+    console.log(normalClose?'NORMAL EXIT: software detached and native surfaces destroyed before UI and host shutdown':
+      'ACTUAL ELECTRON TERMINATION: both original software HWNDs and a newly owned dialog survived; ownership and visibility restored before native host exit');
+    }
   } catch(error) { code=1;console.error(error); }
   finally {
     // Only disposable probe processes are ended, never user software.

@@ -35,7 +35,8 @@ module.exports = function patchWindowShell(directory) {
     getChildWindowToken: 'multrinChildToken', attachChildWindow: 'multrinAttachChild',
     layoutChildWindow: 'multrinLayoutChild', restoreChildWindow: 'multrinRestoreChild',
     focusChildWindow: 'multrinFocusChild', inspectChildWindow: 'multrinInspectChild',
-    attachHostView: 'multrinAttachHostView', sealChildSurface: 'multrinSealSurface' })) {
+    attachHostView: 'multrinAttachHostView', sealChildSurface: 'multrinSealSurface',
+    isChildSurfaceSealed: 'multrinSurfaceSealed', finishChildRelease: 'multrinFinishChildRelease' })) {
     if (!source.includes(`exports.Set("${name}"`)) {
       source = source.replace(/Napi::Object Init\s*\(Napi::Env env, Napi::Object exports\)\s*\{/,
         match => `${match}\n    exports.Set("${name}", Napi::Function::New(env, ${fn}));`);

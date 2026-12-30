@@ -51,7 +51,15 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const entries = windows.map(window => (window as any).entry);
   await assert.rejects(host.isolatedHost.request({ type:'close' }), /software-still-attached/);
   await assert.rejects(host.isolatedHost.destroySurface(entries[0]), /surface-still-in-use/);
+  const normalClose=app.commandLine.getSwitchValue('verify-host-exit')==='close';
+  if(normalClose) {
+    for(let index=0;index<windows.length;index++)await containers[index].removeWindow(windows[index].id,true);
+    assert.equal(host.containers.length,0);
+    assert(windows.every(window=>window.isVisible()));
+    await assert.rejects(host.isolatedHost.request({type:'close'}),/view-still-attached/);
+  }
   writeFileSync(resultFile, JSON.stringify({ ok:true, ui:process.pid, view:viewHandle,
-    host:host.isolatedHost.identity, entries }));
+    host:host.isolatedHost.identity, entries,normalClose }));
+  if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');
 }

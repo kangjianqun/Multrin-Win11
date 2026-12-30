@@ -28,11 +28,17 @@ app.whenReady().then(async () => {
     await probe.loadURL('data:text/html,<input autofocus value="keyboard focus probe">');
     probe.show(); await until(() => addon.isWindowVisible(handle(probe)), 'foreign probe did not finish its initial show');
     probe.focus(); probe.webContents.focus();
-    process.on('message', value => {
+    process.on('message', async value => {
       if (value.action === 'surface') {
         const surface = addon.createChildSurface(handle(probe), value.token);
         addon.positionChildSurface(surface, handle(probe), value.token, 34);
         process.send({ surface });
+      }
+      if (value.action === 'create-dialog') {
+        const dialog=new BrowserWindow({parent:probe,modal:false,show:true,width:260,height:180,title:'Owned software dialog'});
+        await dialog.loadURL('data:text/html,<p>Owned software dialog</p>');
+        dialog.show();await until(()=>addon.isWindowVisible(handle(dialog)),'owned dialog did not show');
+        process.send({handle:handle(dialog),processId:process.pid});
       }
     });
     process.send({ handle: handle(probe), processId: process.pid });

@@ -270,7 +270,9 @@ export class ProcessWindow {
         if (!this.entry || (!this.hosted && !this.released)) return;
         if (!this.released) {
           if (this.entry.embedding?.isolated && this.isWindow()) {
-            const collected = await this.driver.execute({ type:'collect', entry:this.entry });
+            const collected = await this.driver.execute({ type:'collect', entry:this.entry }).catch((error): undefined=>{
+              windowRecovery.log(`dialog refresh before release: ${error.message}`);return undefined;
+            });
             if (Array.isArray(collected)) {
               for (const member of collected) {
                 const previous=this.family.find(item=>item.id===member.id && item.stamp===member.stamp);

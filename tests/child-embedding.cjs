@@ -99,6 +99,7 @@ const settle = () => new Promise(setImmediate);
     layoutChildWindow() { calls.push('layout'); return true; },
     attachChildWindow() { calls.push('attach'); return true; },
     restoreChildWindow() { calls.push('restore-child'); return true; },
+    finishChildRelease() { calls.push('finish-child');token=0;return true; },
     focusChildWindow() { calls.push('focus-child'); return true; },
     isWindowVisible: id => shown.get(id),
     showHostedWindowAsync(id, visible) { calls.push([id, visible]); shown.set(id, visible); return true; },
@@ -121,7 +122,7 @@ const settle = () => new Promise(setImmediate);
   await assert.rejects(execute({ type: 'unknown', entry }, addon), /Unknown/);
   console.log('PASS changed child session tokens, changed parents and unknown commands cannot mutate windows');
 
-  await recoverOne(entry, addon); assert.deepEqual(calls, ['restore-child']);
+  await recoverOne(entry, addon); assert.deepEqual(calls, ['restore-child',[4,true],'finish-child']);
   addon.restoreChildWindow = () => false;
   await assert.rejects(recoverOne(entry, addon), /retained/);
   console.log('PASS crash recovery restores full child state through SetParent and retains failed records for retry');

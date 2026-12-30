@@ -83,7 +83,7 @@ Napi::Object multrinCaptureChild(const Napi::CallbackInfo& info) {
         multrinChildError(env, "只能嵌入其他程序的独立顶层窗口"); return result;
     }
     if (!multrinSameDpi(hwnd, host)) {
-        multrinChildError(env, "此软件的 DPI 模式与 Multrin 不兼容。请关闭“真实子窗口嵌入”后重新拖入，使用兼容模式。"); return result;
+        multrinChildError(env, "此软件的 DPI 模式与 Multrin 不兼容。请关闭“真实子窗口嵌入”并重启 Multrin，使用兼容模式。"); return result;
     }
     if (GetPropW(hwnd, multrinChildTag)) {
         multrinChildError(env, "窗口仍有未完成的嵌入记录，请先恢复或移出原标签"); return result;
@@ -157,6 +157,10 @@ Napi::Number multrinSealSurface(const Napi::CallbackInfo& info) {
         multrinChildError(info.Env(), "Cannot seal native surface"); return Napi::Number::New(info.Env(), 0);
     }
     return Napi::Number::New(info.Env(), reinterpret_cast<ULONG_PTR>(GetPropW(surface, multrinSurfaceWriter)));
+}
+Napi::Boolean multrinSurfaceSealed(const Napi::CallbackInfo& info) {
+    HWND surface=multrinHwnd(info[0]); auto token=info[1].As<Napi::Number>().Uint32Value();
+    return Napi::Boolean::New(info.Env(),!multrinSurface(surface,token)||GetPropW(surface,multrinSurfaceSeal)!=NULL);
 }
 
 Napi::Boolean multrinLayoutChild(const Napi::CallbackInfo& info) {
@@ -249,10 +253,19 @@ Napi::Boolean multrinRestoreChild(const Napi::CallbackInfo& info) {
         SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) return failed("bounds");
     ShowWindow(hwnd, (original & WS_MINIMIZE) ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
     if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) || GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow() ||
-        GetWindow(hwnd, GW_OWNER) != owner || !IsWindowVisible(hwnd))
+        GetWindow(hwnd, GW_OWNER) != owner)
         return failed("confirmation");
-    RemovePropW(hwnd, multrinChildTag);
     return Napi::Boolean::New(env, true);
+}
+
+Napi::Boolean multrinFinishChildRelease(const Napi::CallbackInfo& info) {
+    auto entry=info[0].As<Napi::Object>(),embedding=entry.Get("embedding").As<Napi::Object>();
+    HWND hwnd=multrinHwnd(entry.Get("id")),owner=multrinHwnd(entry.Get("owner"));if(!IsWindow(owner))owner=NULL;
+    auto token=embedding.Get("token").As<Napi::Number>().Uint32Value();
+    if(reinterpret_cast<ULONG_PTR>(GetPropW(hwnd,multrinChildTag))!=token ||
+        (GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD) || GetAncestor(hwnd,GA_PARENT)!=GetDesktopWindow() ||
+        GetWindow(hwnd,GW_OWNER)!=owner || !IsWindowVisible(hwnd)) return Napi::Boolean::New(info.Env(),false);
+    RemovePropW(hwnd,multrinChildTag);return Napi::Boolean::New(info.Env(),true);
 }
 
 Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {

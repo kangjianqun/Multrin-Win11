@@ -13,7 +13,7 @@ function fixture(timeout=500) {
   child.kills=0;child.ends=0;child.kill=()=>child.kills++;child.unref=()=>{};
   child.stdin.end=()=>child.ends++;child.stdin.write=(data,callback)=>{frames.push(JSON.parse(data));callback?.();};
   const client=new exported.NativeHost(child,{executable:'/host.exe',parent:{id:'1',process_id:100,stamp:'parent'},token:7,
-    bounds:state.bounds,title:'Multrin',icon:'',recovery:{executable:'/electron',script:'/recover.cjs',module:'/module.cjs',manifest:'/manifest.json'}},timeout);
+    bounds:state.bounds,title:'Multrin',icon:'',recovery:{executable:'/electron',script:'/recover.cjs',module:'/module.cjs',manifest:'/manifest.json'}},timeout,()=>{child.recoveries=(child.recoveries||0)+1;});
   const reply=(frame,result,error)=>child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:frame.session,seq:frame.seq,result,error})+'\n'));
   reply(frames[0],{identity:{id:'8',process_id:200,stamp:'native'},state});
   return{client,child,frames,reply};
@@ -33,6 +33,7 @@ function fixture(timeout=500) {
   f=fixture(20);await f.client.ready;
   await assert.rejects(f.client.request({type:'state'}),/超时/);
   assert.equal(f.child.kills,0);assert.equal(f.child.ends,1);
+  assert.equal(f.child.recoveries,1);
   console.log('PASS native host request timeouts seal communication and preserve the independent recovery process');
   f=fixture();await f.client.ready;
   let observed;

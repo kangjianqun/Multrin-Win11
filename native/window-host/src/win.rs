@@ -172,7 +172,8 @@ impl Host {
             // parent HWND alive until every software root has been detached.
             let mut command = Process::new(&self.recovery.executable);
             command.args([&self.recovery.script, "--recover-native-host", &self.recovery.manifest,
-                &(self.window as usize).to_string(), &self.recovery.module, &self.parent_id.to_string()]);
+                &(self.window as usize).to_string(), &self.recovery.module, &self.parent_id.to_string(),
+                &GetCurrentProcessId().to_string(), &stamp(GetCurrentProcessId())]);
             command.env("ELECTRON_RUN_AS_NODE", "1").creation_flags(0x08000000);
             command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             match command.spawn() {
