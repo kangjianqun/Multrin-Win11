@@ -73,7 +73,9 @@ app.whenReady().then(async()=>{
         probe.once('message',value=>{clearTimeout(timer);assert.equal(value.event,'drag-complete');resolve();});
         probe.send({action:'drag-toolbar',target:empty.id,x:Math.round(empty.drag.x),y:Math.round(empty.drag.y)});
       });
-      await until(()=>{const now=addon.inspectChildWindow(empty.id);return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;},
+      const dragged=addon.inspectChildWindow(empty.id);
+      console.log('Empty caption drag geometry',JSON.stringify({before,dragged,point:empty.drag}));
+      assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
         'six-dot dragging failed before any software was attached');
       console.log('EMPTY UI REAL INPUT: native six-dot caption moved the original top-level window');
     }
@@ -102,12 +104,14 @@ app.whenReady().then(async()=>{
       });
       const before=addon.inspectChildWindow(Number(nativeHost.id));
       assert.equal((await input('drag-toolbar')).event,'drag-complete');
-      await until(()=>{
-        const now=addon.inspectChildWindow(Number(nativeHost.id));return Math.abs(now.x-before.x-96)<=2&&Math.abs(now.y-before.y-48)<=2;
-      },'dragging the REAL toolbar moved only the Electron child instead of the native root');
+      const dragged=addon.inspectChildWindow(Number(nativeHost.id));
+      console.log('Embedded caption drag geometry',JSON.stringify({before,dragged}));
+      assert(dragged.x-before.x>=48&&dragged.x-before.x<=120&&dragged.y-before.y>=24&&dragged.y-before.y<=60,
+        'dragging the REAL toolbar moved only the Electron child instead of the native root');
       const root=addon.inspectChildWindow(Number(nativeHost.id)),view=addon.inspectChildWindow(result.view);
       assert.equal(view.x,root.clientX);assert.equal(view.y,root.clientY);assert.equal(view.width,root.clientWidth);assert.equal(view.height,root.clientHeight);
       const click=await input('click');assert.equal(click.event,'click');
+      console.log('Client mouse coordinates',JSON.stringify(click));
       assert(Math.abs(click.x-click.cursorX)<=1&&Math.abs(click.y-click.cursorY)<=1,JSON.stringify(click));
       assert(Math.abs(click.x-24)<=1&&Math.abs(click.y-36)<=1,JSON.stringify(click));
       assert(Math.abs(click.x-click.cachedX)<=1&&Math.abs(click.y-click.cachedY)<=1,

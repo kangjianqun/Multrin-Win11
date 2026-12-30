@@ -24,7 +24,8 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
     toolbarReady=await host.webContents.executeJavaScript(`!!document.querySelector('[aria-label="移动主窗口"]')`);
     if(!toolbarReady)await pause(30);
   }
-  assert(toolbarReady);host.nativeWindow.show();host.nativeWindow.focus();
+  assert(toolbarReady);host.nativeWindow.setBounds({x:100,y:80,width:830,height:520});host.nativeWindow.show();host.nativeWindow.focus();
+  await pause(150);
   const drag=await host.webContents.executeJavaScript(`(()=>{const e=document.querySelector('[aria-label="移动主窗口"]'),r=e.getBoundingClientRect();return{x:(r.x+r.width/2)*devicePixelRatio,y:(r.y+r.height/2)*devicePixelRatio};})()`);
   const beforeDrag=addon.inspectChildWindow(viewHandle);
   await until(()=>addon.hostedFrameHit(viewHandle,Math.round(beforeDrag.clientX+drag.x),Math.round(beforeDrag.clientY+drag.y))===2,
