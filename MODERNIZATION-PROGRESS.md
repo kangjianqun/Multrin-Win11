@@ -1,5 +1,7 @@
 # 技术栈迁移进度
 
+**待发布源码**：.21 用户实测仍有游戏光标消失，本轮调整光标交接确认、有限重试、延迟重置与游戏自身捕获，强化长程切换检查。[Windows 源码检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52872290836)，167 项回归、3 项界面检查、19 项原生承载／状态测试、3 项只读服务测试及 80 次真实切换通过；本轮不生成安装程序，不改变下面的已构建基线。
+
 **当前：1.3.1-win11.21 安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649/artifacts/18288919636) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)。新增焦点稳定后刷新当前游戏的悬停与光标；保留软件光标控制，不移动物理指针、不改变全局光标计数。快速切换取消旧请求、保留最新请求；包含去除重复全视口区域和标题缓冲区泄漏修复。保留此前键盘、尺寸、拖动和窗口恢复保障。
 
 [Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)：164 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，以及实际输入、静止光标切换、尺寸限制、混合 DPI、显隐及退出恢复检查。构建源码：`a5bda424dcf9a340c0dddfcd3fad75a387e31a0a`。仅交付 Multrin.exe 安装版，实际游戏的帧率、前台判定与独占输入仍需实测，兼容性边界见 [嵌入说明](CHILD-EMBEDDING.md)。

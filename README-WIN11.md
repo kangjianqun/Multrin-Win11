@@ -18,6 +18,8 @@
 
 ## 当前版本与构建
 
+后续实测：.21 多次切换后游戏内仍可能没有光标，移动鼠标不恢复。待发布源码新增交接确认、有限重试、延迟重置和捕获兼容处理；[Windows 源码检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52872290836)，本轮只检查源码，不生成安装包。.21 不含这些后续修改，实际游戏结果待复测。
+
 **1.3.1-win11.21 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649/artifacts/18288919636) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)。退出旧版，解压后运行 Multrin.exe 安装。
 
 本版补上标签切换和焦点返回后的单次游戏光标刷新，保留软件自绘／系统光标选择；快速切换保留最新请求，跳过过期、后台、捕获及菜单操作。同步纳入减少容器重复裁剪、修复标题缓冲区泄漏的调整。[Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)：164 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，以及实际输入、静止光标切换、尺寸限制、混合 DPI、显隐及退出恢复检查。构建源码：`a5bda424dcf9a340c0dddfcd3fad75a387e31a0a`。实际游戏仍需验收；游戏自行查询前台窗口时的后台降帧尚未验证解决。

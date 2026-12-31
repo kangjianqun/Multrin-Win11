@@ -13,6 +13,7 @@
 4. 解压构建产物后运行 Multrin.exe 安装。后续仅提供安装版。
 
 仅通过 **Run workflow** 手动触发构建，推送代码不会自动生成新版本。产物保留 14 天；不自动创建 Release，不需要个人 Token。
+后续实测反馈：.21 在游戏内多次切换后仍可能丢失光标。待发布源码已调整执行确认、有限重试及游戏鼠标捕获处理，尚未打包；[Windows 源码检查通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52872290836)，详情见 [嵌入说明](CHILD-EMBEDDING.md)。
 若构建失败，不会生成可用安装包，需要先根据 Actions 日志修复。此版本没有代码签名。
 
 更多实现说明和实机验收步骤见 [README-WIN11.md](README-WIN11.md)。
