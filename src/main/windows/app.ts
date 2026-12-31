@@ -69,7 +69,7 @@ export class AppWindow extends DesktopWindow {
   private maximizeOnFirstShow = false;
   private dragRegion: {right:number;top:number;width:number;height:number};
   private nativeFocusPending=false;
-  private nativeCursorPending=false;
+  private nativeCursorSequence=0;
   public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
     this.dragRegion=region;
     this.isolatedHost?.setDragRegion(region).catch(error=>windowRecovery.log(`native drag region: ${error.message}`));
@@ -364,6 +364,20 @@ export class AppWindow extends DesktopWindow {
     });
   }
 
+  private refreshNativeCursor(host:NativeHost,surface:{id:number;token:number}):Promise<void> {
+    const selected=this.selectedContainer,window=selected?.windows[0];
+    const valid=()=>this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing&&!this.isBossHidden&&
+      !this.isSwitchingContainer&&!visibilityController?.busy&&this.selectedContainer===selected&&
+      !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
+    if(!window||!valid())return Promise.resolve();
+    // A slow request from the previous tab must not discard the latest one.
+    // The executor checks this guard again immediately before native work.
+    const sequence=++this.nativeCursorSequence;
+    const current=()=>sequence===this.nativeCursorSequence&&valid();
+    return window.refreshCursor(current).then(accepted=>windowRecovery.log(`native cursor refresh hwnd=${window.id} accepted=${accepted===true}`))
+      .catch(error=>windowRecovery.log(`native cursor refresh: ${error.message}`));
+  }
+
   public ensureNativeHost(): Promise<NativeHost> {
     if (this.nativeHostStarting) return this.nativeHostStarting;
     if (this.isolatedHost) return Promise.resolve(this.isolatedHost);
@@ -399,18 +413,7 @@ export class AppWindow extends DesktopWindow {
         .catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
         .finally(()=>{this.nativeFocusPending=false;});
     });
-    host.on('cursor-refresh-requested',(surface:{id:number;token:number})=>{
-      if(this.nativeCursorPending)return;
-      const selected=this.selectedContainer,window=selected?.windows[0];
-      const current=()=>this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing&&!this.isBossHidden&&
-        !this.isSwitchingContainer&&!visibilityController?.busy&&this.selectedContainer===selected&&
-        !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
-      if(!window||!current())return;
-      this.nativeCursorPending=true;
-      window.refreshCursor(current).then(accepted=>windowRecovery.log(`native cursor refresh hwnd=${window.id} accepted=${accepted===true}`))
-        .catch(error=>windowRecovery.log(`native cursor refresh: ${error.message}`))
-        .finally(()=>{this.nativeCursorPending=false;});
-    });
+    host.on('cursor-refresh-requested',(surface:{id:number;token:number})=>{this.refreshNativeCursor(host,surface);});
     const view = this.getHandle();
     let viewAttached = false;
     const task = host.ready.then(async () => {
