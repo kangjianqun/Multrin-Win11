@@ -93,6 +93,11 @@ const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 const down = (f, x=100, y=100) => f.hooks.emit('mousedown', { x, y, button: 1 });
 const up = (f) => f.hooks.emit('mouseup', { x: 100, y: 100, button: 1 });
+test('pending tab creation cannot echo a delayed activation before the native host selects it',()=>{
+  const f=fixture(true),win=new f.ProcessWindow(10);const container=f.app.prepareContainer(win,true);
+  const notification=f.sent.find(item=>item[0]==='add-tab'&&item[1].id===container.id);
+  assert.equal(notification[1].active,false);assert.equal(f.app.selectedContainer,undefined);
+});
 test('rapid switching keeps the newest cursor refresh while invalidating queued requests from previous tabs', async () => {
   const f=fixture(),acks=[],host={async completeCursor(request,accepted){acks.push({request,accepted});}},queued=[];f.app.isolatedHost=host;
   const tabs=[1,2].map(id=>({id,windows:[{id,hostedSurface:{id:id+100,token:id+200},

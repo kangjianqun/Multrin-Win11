@@ -7,7 +7,7 @@ import store from '../../src/renderer/views/app/store';
 import menuStore from '../../src/renderer/views/menu/store';
 import { App as MainApp } from '../../src/renderer/views/app/components/App';
 import { App as MenuApp } from '../../src/renderer/views/menu/components/App';
-import { bootstrap } from '../../src/renderer/desktop';
+import { bootstrap,ipcRenderer } from '../../src/renderer/desktop';
 
 configure({ enforceActions: 'never' });
 export async function verify() {
@@ -16,6 +16,13 @@ export async function verify() {
   assert.equal(store.windowId, 1);
   assert.equal(menuStore.id, 1);
   const tabs = store.tabsStore;
+  const send=ipcRenderer.send,sent:string[]=[];
+  ipcRenderer.send=channel=>{sent.push(channel);};
+  const restored=tabs.addTab(100,'Restored',undefined,true);
+  assert.equal(tabs.selectedTabId,100);assert.equal(sent.length,0);
+  restored.select();assert.deepEqual(sent,['select-window']);
+  tabs.tabs=[];ipcRenderer.send=send;
+  console.log('PASS actual tab creation applies host selection silently while user selection still notifies the host');
   const first = tabs.addTab(101, 'Alpha', undefined, false);
   const second = tabs.addTab(102, 'Beta', undefined, false);
   const selected: number[] = [];

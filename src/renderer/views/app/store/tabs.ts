@@ -55,7 +55,7 @@ export class TabsStore {
         clearTimeout(tab.removeTimeout);
 
         if (options.active) {
-          tab.select();
+          tab.select(false);
         }
       } else {
         this.addTab(options.id, options.title, options.icon, options.active !== false);

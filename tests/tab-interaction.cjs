@@ -19,7 +19,7 @@ function fixture() {
   }).outputText;
   vm.runInNewContext(code, { exports, require(name) {
     assert(name in modules, name); return modules[name];
-  }, window: { addEventListener(name, fn) { events[name] = fn; } }, requestAnimationFrame: fn => frames.push(fn), setInterval() {}, setTimeout() {} });
+  }, window: { addEventListener(name, fn) { events[name] = fn; } }, requestAnimationFrame: fn => frames.push(fn), setInterval() {}, setTimeout() {},clearTimeout() {} });
   const tabs = new exports.TabsStore(); store.tabsStore = tabs;
   tabs.containerRef.current = {
     offsetWidth: 500, scrollLeft: 0,
@@ -37,6 +37,11 @@ function fixture() {
   return { tabs, selected, events, frames, ipcEvents, start };
 }
 let f = fixture(); f.start();
+const activation=[];f.tabs.tabs[0].select=notify=>activation.push(notify);
+f.tabs.updateTabsBounds=()=>{};
+f.ipcEvents['add-tab']({},{id:0,active:true});assert.deepEqual(activation,[false]);
+console.log('PASS delayed host tab restoration updates selection without echoing an activation request');
+f = fixture(); f.start();
 f.events.pointermove({ pageX: 150 });
 assert.equal(f.selected.length, 0, 'do not focus hosted app while dragging');
 f.events.pointerup();

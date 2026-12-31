@@ -91,7 +91,9 @@ export class Tab {
     this.title = title;
     this.setIcon(icon);
 
-    if (active) this.select();
+    // Creation is a host state update; a delayed notification must not
+    // request native focus and undo a more recent user selection.
+    if (active) this.select(false);
 
     makeObservable(this, { id: observable, isDragging: observable, title: observable, favicon: observable, width: observable, position: observable, background: observable, _inputVisible: observable, isHidden: observable, inputVisible: computed, isSelected: computed, isHovered: computed, borderVisible: computed, isExpanded: computed, isIconSet: computed });
   }

@@ -651,7 +651,7 @@ export class AppWindow extends DesktopWindow {
 
     const title = window.getTitle();
     window.lastTitle = title;
-    emitRendererEvent(this.webContents, 'add-tab', { id: container.id, title, icon: new Uint8Array() });
+    emitRendererEvent(this.webContents, 'add-tab', { id: container.id, title, icon: new Uint8Array(),active:false });
     // Extraction and palette work must not block dragging or window activation.
     loadWindowIcon(window.path).then(({ icon, background }) => {
       if (this.isDestroyed() || (!this.containers.includes(container) && this.draggedContainer !== container)) return;
