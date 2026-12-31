@@ -23,6 +23,7 @@ fn main() { unsafe {
     static CURSOR_PAINTS:AtomicUsize=AtomicUsize::new(0);
     static LATE_RESET:AtomicBool=AtomicBool::new(false);
     static LATE_RESETS:AtomicUsize=AtomicUsize::new(0);
+    static LATE_RESET_ARMED:AtomicBool=AtomicBool::new(false);
     static CAPTURE_ON_FOCUS:AtomicBool=AtomicBool::new(false);
     static CURSOR_POINT:std::sync::Mutex<(i32,i32)>=std::sync::Mutex::new((0,0));
     unsafe fn report_input(window:HWND) {
@@ -54,11 +55,13 @@ fn main() { unsafe {
                 if LATE_RESET.load(Ordering::Relaxed)&&
                     (message==WM_SETFOCUS||(message==WM_ACTIVATEAPP&&w!=0)||(message==WM_SHOWWINDOW&&w!=0)) {
                     SetTimer(window,2,600,None);
+                    LATE_RESET_ARMED.store(true,Ordering::Relaxed);
                 }
                 if message==WM_SETFOCUS&&CAPTURE_ON_FOCUS.load(Ordering::Relaxed){SetCapture(window);}
                 if message==WM_KILLFOCUS&&GetCapture()==window{ReleaseCapture();}
             }
             if message==WM_MOUSEMOVE {
+                if LATE_RESET_ARMED.swap(false,Ordering::Relaxed){SetTimer(window,2,600,None);}
                 *CURSOR_POINT.lock().unwrap()=(l as i16 as i32,(l>>16) as i16 as i32);
                 HOVER.store(true,Ordering::Relaxed);
             }
@@ -186,6 +189,11 @@ fn main() { unsafe {
                 else if line.contains("late-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,1,0);}
                 else if line.contains("capture-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,2,0);}
                 else if line.contains("normal-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,0,0);}
+                else if line.contains("click-tab") {
+                    let value:serde_json::Value=serde_json::from_str(&line).unwrap();
+                    let target=value["target"].as_u64().unwrap();let x=value["x"].as_u64().unwrap();let y=value["y"].as_u64().unwrap();
+                    PostThreadMessageW(thread,WM_APP+14,target as usize,((x<<32)|y) as isize);
+                }
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -199,7 +207,7 @@ fn main() { unsafe {
         if message.message==WM_APP+6{INPUT_MODE.store(true,Ordering::Relaxed);SOFT_CURSOR.store(true,Ordering::Relaxed);SetTimer(root,1,16,None);report_input(root);continue;}
         if message.message==WM_APP+13 {
             LATE_RESET.store(message.wParam!=0,Ordering::Relaxed);CAPTURE_ON_FOCUS.store(message.wParam==2,Ordering::Relaxed);
-            if message.wParam==0 {KillTimer(root,2);if GetCapture()==root{ReleaseCapture();}}
+            if message.wParam==0 {LATE_RESET_ARMED.store(false,Ordering::Relaxed);KillTimer(root,2);if GetCapture()==root{ReleaseCapture();}}
             report_input(root);continue;
         }
         if (WM_APP+7..=WM_APP+10).contains(&message.message)||message.message==WM_APP+12 {
@@ -231,8 +239,9 @@ fn main() { unsafe {
                 std::thread::sleep(std::time::Duration::from_millis(250));PostThreadMessageW(thread,WM_APP+5,0,0);
             });continue;
         }
-        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 || message.message==WM_APP+11 {
-            let caption=message.message==WM_APP+3||message.message==WM_APP+11;
+        if message.message==WM_APP+2 || message.message==WM_APP+3 || message.message==WM_APP+4 || message.message==WM_APP+11 || message.message==WM_APP+14 {
+            let tab_click=message.message==WM_APP+14;
+            let caption=message.message==WM_APP+3||message.message==WM_APP+11||tab_click;
             let resizing=message.message==WM_APP+4;let drag=message.message==WM_APP+3||resizing;
             // This is a disposable CI probe, never user software. Inject real
             // input so OS hit-testing and client/screen conversion are tested.
@@ -241,7 +250,7 @@ fn main() { unsafe {
             let mut client:RECT=zeroed();GetClientRect(target,&mut client);
             let dpi=GetDpiForWindow(target).max(96) as i32;
             let mut point=if drag||caption{POINT{x:client.right-218*dpi/96,y:17*dpi/96}}else{POINT{x:24,y:36}};
-            if drag&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
+            if (drag||tab_click)&&message.lParam!=0{point.x=((message.lParam as u64)>>32) as i32;point.y=message.lParam as i32;}
             if resizing{
                 let mut rect:RECT=zeroed();GetWindowRect(target,&mut rect);
                 // GetWindowRect includes DWM's invisible outer margins. Hit

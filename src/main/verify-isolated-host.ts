@@ -232,7 +232,14 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   }
   for (let index=0; index<6; index++) {
     const selected = index%2; host.selectContainer(containers[selected]);
-    await until(() => windows[selected].isVisible() && !windows[1-selected].isVisible(), 'isolated switching visibility diverged');
+    try {
+      await until(() => windows[selected].isVisible() && !windows[1-selected].isVisible(), 'isolated switching visibility diverged');
+    }catch(error){
+      console.error('[verify] switch failure',JSON.stringify({index,selected,current:host.selectedContainer?.id,
+        busy:controller.busy,hidden:host.isBossHidden,state:host.isolatedHost.state,
+        windows:windows.map(window=>({id:window.id,client:addon.inspectChildWindow(window.id),surface:addon.inspectChildWindow((window as any).entry.embedding.surface)}))}));
+      throw error;
+    }
     await until(()=>{
       const limit=selectedLimits(),area=host.isolatedHost.state.contentBounds;
       return (!limit.width||area.width<=limit.width+2)&&(!limit.height||area.height<=limit.height+2);
@@ -256,8 +263,9 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   }
   const inputRegion=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect(),s=devicePixelRatio;return{right:Math.max(0,Math.round((innerWidth-r.right)*s)),top:Math.round(r.top*s),width:Math.round(r.width*s),height:Math.round(r.height*s)};})()`);
   await host.isolatedHost.setDragRegion(inputRegion);
+  const tabClicks=normalClose?[]:await host.webContents.executeJavaScript(`(${JSON.stringify(containers.map(c=>c.id))}).map(id=>{const r=document.querySelector('[data-tab-id="'+id+'"]').getBoundingClientRect();return{x:Math.round((r.left+r.width/2)*devicePixelRatio),y:Math.round((r.top+r.height/2)*devicePixelRatio)};})`);
   writeFileSync(resultFile, JSON.stringify({ ok:true, packaged:app.isPackaged, version:app.getVersion(), ui:process.pid, view:viewHandle,
-    host:host.isolatedHost.identity, entries,normalClose,dragRegion:inputRegion }));
+    host:host.isolatedHost.identity, entries,normalClose,dragRegion:inputRegion,tabClicks }));
   if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');
 }

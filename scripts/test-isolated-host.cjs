@@ -161,13 +161,23 @@ app.whenReady().then(async()=>{
       await inputTo(other,'input-mode');
       await input('late-cursor-mode');await inputTo(other,'late-cursor-mode');
       let current=selected,receiver=probe;
+      let cursorPoint={x:soft.pointerX,y:soft.pointerY};
       for(let switchIndex=0;switchIndex<20;switchIndex++) {
         if(switchIndex===10){await input('capture-cursor-mode');await inputTo(other,'capture-cursor-mode');}
         const next=result.entries.find(entry=>entry.id!==current.id);
         const nextProbe=children[roots.findIndex(root=>root.id===next.id)];
         const prior=await inputTo(nextProbe,'input-state');
-        await inputTo(receiver,'switch-tab');
-        await until(()=>addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id),'Ctrl+Tab did not switch the selected software');
+        const clicked=switchIndex<10&&switchIndex%2===1;
+        if(clicked) {
+          const point=result.tabClicks[result.entries.findIndex(entry=>entry.id===next.id)];
+          const clicked=await inputTo(receiver,'click-tab',{target:Number(nativeHost.id),...point});
+          assert.equal(clicked.hitRoot,Number(nativeHost.id),'physical tab click missed the native root');
+        }else{await inputTo(receiver,'switch-tab');}
+        await until(()=>addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id),'physical tab input did not switch the selected software');
+        if(clicked) {
+          if(switchIndex===1)await pause(1300); // Dwell longer than the old one-second deadline.
+          const entered=await inputTo(nextProbe,'cursor-soft');cursorPoint={x:entered.pointerX,y:entered.pointerY};
+        }
         // Do not pass on the first good frame: the fixture deliberately
         // clears its cursor again after activation has already settled.
         await pause(1100);
@@ -176,7 +186,7 @@ app.whenReady().then(async()=>{
           return addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id)&&state.focused&&state.active&&
             state.hover&&state.lateResets>prior.lateResets&&state.softwareCursorPaints>prior.softwareCursorPaints;
         },`stationary software cursor did not return after Ctrl+Tab (${switchIndex}): ${JSON.stringify(game)}`);
-        assert.equal(game.pointerX,soft.pointerX);assert.equal(game.pointerY,soft.pointerY);
+        assert.equal(game.pointerX,cursorPoint.x);assert.equal(game.pointerY,cursorPoint.y);
         assert(game.cursor===0||!game.cursorShown,'tab switching forced a duplicate system cursor');
         assert.equal(addon.refreshChildCursor(current,1),false,'stale tab cursor request was not rejected');
         if(switchIndex>=10)assert.equal(game.capture,next.id,'passive game capture was unexpectedly released');
@@ -184,7 +194,7 @@ app.whenReady().then(async()=>{
       }
       assert.equal(current.id,selected.id);
       await input('normal-cursor-mode');await inputTo(other,'normal-cursor-mode');
-      console.log('CURSOR RETURN: twenty real Ctrl+Tab switches survived delayed cursor resets and passive game capture without moving the pointer, forcing an OS arrow or releasing capture; stale requests rejected');
+      console.log('CURSOR RETURN: twenty real tab switches (keyboard and mouse) survived delayed cursor resets, toolbar dwell and passive game capture; keyboard switches kept the pointer stationary, with no forced OS arrow or capture release; stale requests rejected');
       const cross=await input('cursor-cross');
       assert(cross.cursorShown&&cross.cursor===cross.cross,'normal application cursor was hidden or replaced by the host arrow');
       const beforeFrames=cross.frames;await pause(450);game=await input('input-state');
@@ -243,7 +253,10 @@ app.whenReady().then(async()=>{
     }
     if(sizingPair)console.log(`Sizing and native scrollbars passed ${sizingPair.join(' + ')} with one title bar`);
     if(dpiPair)console.log(`Mixed DPI hosting passed ${dpiPair.join(' + ')} without resetting software or unmanaged windows`);
-  } catch(error) { code=1;console.error(error); }
+  } catch(error) { code=1;console.error(error);
+    for(const child of children){const file=path.join(os.tmpdir(),`multrin-verify-${child.pid}`,'recovery/recovery.log');
+      if(fs.existsSync(file))console.error('Fixture recovery diagnostics:',fs.readFileSync(file,'utf8').slice(-20000));}
+  }
   finally {
     // Only disposable probe processes are ended, never user software.
     for(const child of children.reverse())if(!ended(child))child.kill();
