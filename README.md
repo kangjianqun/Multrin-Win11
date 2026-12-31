@@ -5,7 +5,7 @@
 
 ## 下载 Windows 安装包
 
-最新测试版本 **1.3.1-win11.20**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035/artifacts/18231708471) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035)。下载 ZIP 后解压运行 **Multrin.exe** 安装，只提供安装版。本版包含键盘焦点交接、游戏光标自主控制、应用激活状态同步，以及减少重复布局／重绘和诊断记录。源码及打包后检查均通过；游戏实际帧率和独占输入仍需 Win11 实测。
+最新测试版本 **1.3.1-win11.21**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649/artifacts/18288919636) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)。退出旧版，下载 ZIP 后解压运行 **Multrin.exe** 安装，只提供安装版。本版补上切换标签后的游戏光标刷新，取消过期请求，并包含减少重复裁剪和标题读取泄漏的修复。源码及打包后检查均通过；实际游戏光标与帧率仍需 Win11 实测。
 
 1. 打开本仓库的 **Actions** 页面，选择 **Build Windows installer**。
 2. 打开最近一次成功（绿色）的构建。

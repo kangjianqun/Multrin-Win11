@@ -1,9 +1,6 @@
 name: Build Windows installer
 
 on:
-  push:
-    branches: [build/win11.21]
-    paths: [.github/build-request-win11.21]
   workflow_dispatch:
     inputs:
       installer:
@@ -114,19 +111,19 @@ jobs:
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --dpi-pair=per-monitor,unaware-gdi
 
       - name: Build Windows x64 installer
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: npm run package-win-local
 
       - name: Check packaged recovery watchdog
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-window-shell.cjs --packaged-recovery
 
       - name: Check packaged application entry and actual visibility
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: node scripts/test-installed-app.cjs
 
       - name: Check packaged isolated host resources and actual recovery
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: |
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -135,15 +132,15 @@ jobs:
           .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --dpi-pair=per-monitor,unaware-gdi
 
       - name: Check packaged frame and software sizing constraints
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --sizing-pair=fixed,bounded
 
       - name: Check packaged drag-only limits and actual input
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         run: .\node_modules\.bin\electron.cmd scripts/test-isolated-host.cjs --packaged --sizing-pair=edge-bounded,drag-bounded
 
       - name: Upload Windows downloads
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         uses: actions/upload-artifact@v7
         with:
           name: Multrin-Win11-x64
@@ -153,7 +150,7 @@ jobs:
           retention-days: 14
 
       - name: Write download instructions
-        if: inputs.installer || (github.event_name == 'push' && github.ref == 'refs/heads/build/win11.21')
+        if: inputs.installer
         shell: pwsh
         run: |
           @'

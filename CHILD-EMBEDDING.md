@@ -1,19 +1,23 @@
 # 原生子窗口嵌入
 
-## 1.3.1-win11.21：切换后的光标交接（构建验证中）
+## 1.3.1-win11.21：切换后的光标交接
 
 焦点与激活稳定后，对鼠标实际所在的当前游戏／子控件单次发送当前位置的悬停与光标刷新消息。由软件选择系统光标或自绘光标；不移动指针、不点击、不改变全局光标显示计数。执行器在每条消息前校验当前标签令牌、窗口身份、前台、焦点、指针位置、捕获／按键与菜单状态，限制等待时间，避免过期标签干扰正在使用的软件。
 
 新增实际绘制替代光标的测试窗口，验证鼠标不动时连续 Ctrl+Tab 和焦点返回后的光标绘制，并保留系统光标、键盘、前后台绘制及恢复检查。具体游戏仍需 Win11 实测。
 
-## 待发布源码：减少额外裁剪与标题读取泄漏
+[Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)：164 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，以及实际输入、静止光标切换、尺寸限制、混合 DPI、显隐及退出恢复检查。构建源码：`a5bda424dcf9a340c0dddfcd3fad75a387e31a0a`。
+
+**当前测试版 1.3.1-win11.21**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649/artifacts/18288919636) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)。退出旧版后，解压运行 **Multrin.exe** 安装，只提供安装版。
+
+游戏卡顿接近失焦表现，可能是游戏按前台窗口身份自行启用了后台降帧。键盘焦点、激活通知与实际前台窗口是不同状态；这次光标修复不改变前台顶层窗口归属，也未验证该游戏的内部限帧逻辑。依据见 [GetFocus](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getfocus) 和 [GetForegroundWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow)。
+
+## 减少额外裁剪与标题读取泄漏（已纳入 .21）
 
 - 内容覆盖整个视口时，使用 Windows 自带的父客户区裁剪，不再给容器设置重复的全窗口区域；从居中留白切回铺满时清除旧区域。居中留白仍保留必要裁剪，软件自身的窗口区域和客户区坐标保持不变。
 - 修复依赖的标题读取函数每次轮询遗留 `WCHAR[]` 的问题，改为自动释放的 UTF-16 缓冲区；保留现有缓存标题读取方式和 Unicode 转换，不更改键盘、光标及激活处理。
-- [Windows 源码检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52734400516)：160 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，并覆盖实际窗口区域状态与切换、中文／长／空标题、对方界面卡住时标题读取，以及原有键盘、光标、显隐、混合 DPI 和退出恢复检查。测试源码：`a61d15d722de82c0107de623ec4ac5348917d8a7`。本轮没有构建安装包；下面的 .20 不含这些改动。
+- [Windows 源码检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52734400516)：160 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，并覆盖实际窗口区域状态与切换、中文／长／空标题、对方界面卡住时标题读取，以及原有键盘、光标、显隐、混合 DPI 和退出恢复检查。测试源码：`a61d15d722de82c0107de623ec4ac5348917d8a7`。该轮源码检查当时没有打包；.21 已包含这些改动。
 - 这是代码中可确认的两处开销／资源问题；没有实际游戏帧率测量，不能据此断言剩余卡顿已经消除。子窗口可见范围的依据见 [Windows 子窗口更新区域](https://learn.microsoft.com/en-us/windows/win32/gdi/child-window-update-region)。
-
-**当前测试版 1.3.1-win11.20**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035/artifacts/18231708471) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035)。解压后运行 **Multrin.exe** 安装，只提供安装版。
 
 ## 1.3.1-win11.20：键盘焦点、游戏光标与激活状态
 

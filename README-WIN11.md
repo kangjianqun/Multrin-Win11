@@ -18,9 +18,9 @@
 
 ## 当前版本与构建
 
-**1.3.1-win11.20 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035/artifacts/18231708471) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52730674035)。退出旧版，解压后运行 Multrin.exe 安装。
+**1.3.1-win11.21 测试安装版已构建**：[下载安装包](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649/artifacts/18288919636) · [构建记录](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)。退出旧版，解压后运行 Multrin.exe 安装。
 
-本版新增主窗口激活后的键盘焦点交接、软件光标自主控制、应用激活通知同步及诊断日志；减少不必要的重复布局和重绘。真实按键、光标和前后台绘制检查通过，仍需实际游戏验收。
+本版补上标签切换和焦点返回后的单次游戏光标刷新，保留软件自绘／系统光标选择；快速切换保留最新请求，跳过过期、后台、捕获及菜单操作。同步纳入减少容器重复裁剪、修复标题缓冲区泄漏的调整。[Windows 源码与打包后检查全部通过](https://github.com/kangjianqun/Multrin-Win11/actions/runs/52866630649)：164 项 JavaScript 回归、2 项界面依赖检查、13 项原生承载／布局测试及 3 项只读服务测试，以及实际输入、静止光标切换、尺寸限制、混合 DPI、显隐及退出恢复检查。构建源码：`a5bda424dcf9a340c0dddfcd3fad75a387e31a0a`。实际游戏仍需验收；游戏自行查询前台窗口时的后台降帧尚未验证解决。
 
 继续保留主窗口尺寸联动（含拉伸、最大化和标签切换）、保留原客户区坐标以处理鼠标固定偏移，以及同步实际六点拖动区域，避免窄窗口和布局变化后失效。
 
