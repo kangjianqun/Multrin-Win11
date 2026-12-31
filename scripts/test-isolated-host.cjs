@@ -59,7 +59,7 @@ app.whenReady().then(async()=>{
         originalDpi,sizingMode:sizingPair?.[index]||'free',originalClient:addon.inspectChildWindow(info.handle),sentinel:info.sentinel,processAwareness:info.processAwareness});
     }
     for(const normalClose of [false,true]) {
-    for(const file of [resultFile,`${resultFile}.view`,`${resultFile}.go`])fs.rmSync(file,{force:true});
+    for(const file of [resultFile,`${resultFile}.view`,`${resultFile}.go`,`${resultFile}.tab-request`,`${resultFile}.tab-response`])fs.rmSync(file,{force:true});
     const ui=spawn(executable,[...entryArguments,'--verify-isolated-host',`--verify-result=${resultFile}`,
       `--verify-foreign-windows=${JSON.stringify(roots)}`,`--verify-host-exit=${normalClose?'close':'crash'}`],{env:environment,stdio:'inherit',windowsHide:true});
     children.push(ui);
@@ -104,6 +104,18 @@ app.whenReady().then(async()=>{
         function receive(message){clearTimeout(timer);resolve(message);}receiver.once('message',receive);receiver.send({action,...data});
       });
       const input=(action,data={})=>inputTo(probe,action,data);
+      let measureSequence=0;
+      const tabPoint=async index=>{
+        let last='',stable=0,point;
+        await until(async()=>{
+          const seq=++measureSequence;fs.writeFileSync(`${resultFile}.tab-request`,JSON.stringify({seq,index}));
+          await until(()=>{try{point=JSON.parse(fs.readFileSync(`${resultFile}.tab-response`,'utf8'));return point.seq===seq;}catch(_){return false;}},'UI did not measure its current tab bounds');
+          const root=addon.inspectChildWindow(Number(nativeHost.id));
+          if(!point.ok||Math.abs(point.width-root.clientWidth)>2||Math.abs(point.height-root.clientHeight)>2){stable=0;return false;}
+          const geometry=`${point.x}/${point.y}/${point.width}/${point.height}`;
+          stable=geometry===last?stable+1:0;last=geometry;return stable>=2;
+        },'tab bounds did not settle to the current native viewport');return point;
+      };
       const before=addon.inspectChildWindow(Number(nativeHost.id));
       const region=result.dragRegion;assert(region&&region.width>0);
       const captionInput=await input('drag-toolbar',{x:Math.round(before.clientWidth-region.right-region.width/2),y:Math.round(region.top+region.height/2)});
@@ -169,8 +181,9 @@ app.whenReady().then(async()=>{
         const prior=await inputTo(nextProbe,'input-state');
         const clicked=switchIndex<10&&switchIndex%2===1;
         if(clicked) {
-          const point=result.tabClicks[result.entries.findIndex(entry=>entry.id===next.id)];
+          const point=await tabPoint(result.entries.findIndex(entry=>entry.id===next.id));
           const clicked=await inputTo(receiver,'click-tab',{target:Number(nativeHost.id),...point});
+          console.log('Physical tab click',JSON.stringify({switchIndex,point,clicked}));
           assert.equal(clicked.hitRoot,Number(nativeHost.id),'physical tab click missed the native root');
         }else{await inputTo(receiver,'switch-tab');}
         await until(()=>addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id),'physical tab input did not switch the selected software');

@@ -1,6 +1,6 @@
 import { app, screen } from 'electron';
 import { strict as assert } from 'node:assert';
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { ProcessWindow } from './process-window';
 import { settings } from '.';
 import { NativeHost } from './native-host';
@@ -263,9 +263,25 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   }
   const inputRegion=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect(),s=devicePixelRatio;return{right:Math.max(0,Math.round((innerWidth-r.right)*s)),top:Math.round(r.top*s),width:Math.round(r.width*s),height:Math.round(r.height*s)};})()`);
   await host.isolatedHost.setDragRegion(inputRegion);
-  const tabClicks=normalClose?[]:await host.webContents.executeJavaScript(`(${JSON.stringify(containers.map(c=>c.id))}).map(id=>{const r=document.querySelector('[data-tab-id="'+id+'"]').getBoundingClientRect();return{x:Math.round((r.left+r.width/2)*devicePixelRatio),y:Math.round((r.top+r.height/2)*devicePixelRatio)};})`);
+  if(!normalClose) {
+    // Read-only geometry channel for the disposable test supervisor. Never
+    // reuse tab coordinates measured before a software size-limit switch.
+    let measuring=false,last=0;
+    const timer=setInterval(async()=>{
+      if(measuring||host.isDestroyed()||!existsSync(`${resultFile}.tab-request`))return;
+      let query:any;try{query=JSON.parse(readFileSync(`${resultFile}.tab-request`,'utf8'));}catch(_){return;}
+      if(!Number.isInteger(query.seq)||query.seq<=last||![0,1].includes(query.index))return;
+      measuring=true;last=query.seq;
+      try {
+        const id=containers[query.index].id;
+        const point=await host.webContents.executeJavaScript(`(()=>{const e=document.querySelector('[data-tab-id="${id}"]');if(!e)return{ok:false};const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return{ok:r.width>40&&hit?.closest('[data-tab-id]')===e,x:Math.round(x*devicePixelRatio),y:Math.round(y*devicePixelRatio),width:Math.round(innerWidth*devicePixelRatio),height:Math.round(innerHeight*devicePixelRatio)};})()`);
+        writeFileSync(`${resultFile}.tab-response`,JSON.stringify({...point,seq:query.seq}));
+      }catch(error){writeFileSync(`${resultFile}.tab-response`,JSON.stringify({ok:false,seq:query.seq,error:String(error)}));}
+      finally{measuring=false;}
+    },25);timer.unref();
+  }
   writeFileSync(resultFile, JSON.stringify({ ok:true, packaged:app.isPackaged, version:app.getVersion(), ui:process.pid, view:viewHandle,
-    host:host.isolatedHost.identity, entries,normalClose,dragRegion:inputRegion,tabClicks }));
+    host:host.isolatedHost.identity, entries,normalClose,dragRegion:inputRegion }));
   if(normalClose) {host.close();return;}
   console.log('[verify] isolated native host ready for actual Electron termination');
 }
