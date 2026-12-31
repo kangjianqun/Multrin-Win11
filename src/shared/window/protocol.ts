@@ -52,7 +52,7 @@ export type WindowCommand =
   | { type: 'capture-child'; entry: RecoveryWindow }
   | { type: 'attach-child' | 'layout-child'; entry: RecoveryWindow }
   | { type: 'focus-child'; entry: RecoveryWindow }
-  | { type: 'refresh-cursor'; entry: RecoveryWindow }
+  | { type: 'refresh-cursor'; entry: RecoveryWindow; request:number }
   | { type: 'collect'; entry: WindowIdentity & { host?: number } }
   | { type: 'activate'; entry: WindowIdentity; family?: RecoveryWindow[] }
   | { type: 'visibility'; entry: WindowIdentity; family?: RecoveryWindow[];

@@ -1,12 +1,15 @@
 name: Build Windows installer
 
 on:
+  push:
+    branches: [codex/cursor-handoff-check]
+    paths: [.github/cursor-handoff-check]
   workflow_dispatch:
     inputs:
       installer:
         description: 'Generate installer (disable for code/native validation only)'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read

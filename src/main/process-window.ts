@@ -196,9 +196,9 @@ export class ProcessWindow {
     return this.driver.execute({type:'focus-child',entry:this.entry},current);
   }
 
-  public refreshCursor(current: () => boolean) {
+  public refreshCursor(request:number,current: () => boolean) {
     if (!this.isEmbedded||this.releasing||this.released) return Promise.resolve(false);
-    return this.driver.execute({type:'refresh-cursor',entry:this.entry},current);
+    return this.driver.execute({type:'refresh-cursor',entry:this.entry,request},current);
   }
 
   public releaseForExit() {

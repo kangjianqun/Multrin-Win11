@@ -116,8 +116,11 @@ const settle = () => new Promise(setImmediate);
   addon.focusChildWindow=(_entry,only)=>{foregroundOnly=only;return true;};
   assert.equal(await execute({type:'focus-child',entry},addon),true);assert.equal(foregroundOnly,true);
   console.log('PASS native-root keyboard handoff requests child focus without permission to activate another foreground window');
-  addon.refreshChildCursor=value=>{assert.equal(value,entry);calls.push('refresh-cursor');return true;};
-  assert.equal(await execute({type:'refresh-cursor',entry},addon),true);
+  addon.inspectChildWindow=()=>({focused:true,capture:4,cursorShown:false,cursorHandle:0});
+  addon.refreshChildCursor=(value,request)=>{assert.equal(value,entry);assert.equal(request,7);calls.push('refresh-cursor');return true;};
+  const cursor=await execute({type:'refresh-cursor',entry,request:7},addon);
+  assert.equal(cursor.accepted,true);assert.equal(cursor.state.before.capture,4);assert.equal(cursor.state.after.shown,false);
+  await assert.rejects(execute({type:'refresh-cursor',entry,request:0},addon),/Invalid cursor/);
   assert.equal(calls.at(-1),'refresh-cursor');
   console.log('PASS cursor refresh runs in the executor using the registered child identity');
 

@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::sync::{mpsc::{sync_channel, Receiver, SyncSender}, OnceLock};
 mod layout;
+mod cursor;
 use layout::Sizing;
 
 const VERSION: u8 = 1;
@@ -28,6 +29,7 @@ enum Command {
     CreateSurface { token: u32, root: Identity, toolbar: u32, sizing: Sizing },
     DestroySurface { surface: String, token: u32 },
     SelectSurface { surface: Option<String>, token: u32 },
+    CursorRefreshed { surface:String, token:u32, request:u32, accepted:bool },
     DragRegion { region: DragRegion },
     Bounds { bounds: Bounds },
     Title { title: String }, Icon { path: String },
@@ -90,5 +92,13 @@ mod tests {
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":3,"type":"destroy-surface","surface":"100"})).is_err());
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":4,"type":"select-surface","surface":null,"token":0})).is_ok());
         assert!(serde_json::from_value::<Request>(json!({"version":1,"session":"s","seq":5,"type":"select-surface","surface":"100"})).is_err());
+    }
+    #[test] fn cursor_completion_requires_the_original_surface_and_request_identity() {
+        let frame=json!({"version":1,"session":"s","seq":1,"type":"cursor-refreshed","surface":"100","token":42,"request":7,"accepted":false});
+        assert!(serde_json::from_value::<Request>(frame.clone()).is_ok());
+        for field in ["surface","token","request","accepted"] {
+            let mut missing=frame.clone();missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Request>(missing).is_err());
+        }
     }
 }

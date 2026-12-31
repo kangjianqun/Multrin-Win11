@@ -159,24 +159,32 @@ app.whenReady().then(async()=>{
       assert(game.cursor===0||!game.cursorShown,'cursor recovery added an unwanted system arrow');
       const other=children[roots.findIndex(root=>root.id!==selected.id)];
       await inputTo(other,'input-mode');
+      await input('late-cursor-mode');await inputTo(other,'late-cursor-mode');
       let current=selected,receiver=probe;
-      for(let switchIndex=0;switchIndex<4;switchIndex++) {
+      for(let switchIndex=0;switchIndex<20;switchIndex++) {
+        if(switchIndex===10){await input('capture-cursor-mode');await inputTo(other,'capture-cursor-mode');}
         const next=result.entries.find(entry=>entry.id!==current.id);
         const nextProbe=children[roots.findIndex(root=>root.id===next.id)];
         const prior=await inputTo(nextProbe,'input-state');
         await inputTo(receiver,'switch-tab');
+        await until(()=>addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id),'Ctrl+Tab did not switch the selected software');
+        // Do not pass on the first good frame: the fixture deliberately
+        // clears its cursor again after activation has already settled.
+        await pause(1100);
         await until(async()=>{
           const state=await inputTo(nextProbe,'input-state');game=state;
           return addon.isWindowVisible(next.id)&&!addon.isWindowVisible(current.id)&&state.focused&&state.active&&
-            state.hover&&state.softwareCursorPaints>prior.softwareCursorPaints;
+            state.hover&&state.lateResets>prior.lateResets&&state.softwareCursorPaints>prior.softwareCursorPaints;
         },`stationary software cursor did not return after Ctrl+Tab (${switchIndex}): ${JSON.stringify(game)}`);
         assert.equal(game.pointerX,soft.pointerX);assert.equal(game.pointerY,soft.pointerY);
         assert(game.cursor===0||!game.cursorShown,'tab switching forced a duplicate system cursor');
-        assert.equal(addon.refreshChildCursor(current),false,'stale tab cursor request was not rejected');
+        assert.equal(addon.refreshChildCursor(current,1),false,'stale tab cursor request was not rejected');
+        if(switchIndex>=10)assert.equal(game.capture,next.id,'passive game capture was unexpectedly released');
         current=next;receiver=nextProbe;
       }
       assert.equal(current.id,selected.id);
-      console.log('CURSOR RETURN: stationary software cursor repainted through four real Ctrl+Tab switches without moving the pointer or adding an OS arrow; stale requests rejected');
+      await input('normal-cursor-mode');await inputTo(other,'normal-cursor-mode');
+      console.log('CURSOR RETURN: twenty real Ctrl+Tab switches survived delayed cursor resets and passive game capture without moving the pointer, forcing an OS arrow or releasing capture; stale requests rejected');
       const cross=await input('cursor-cross');
       assert(cross.cursorShown&&cross.cursor===cross.cross,'normal application cursor was hidden or replaced by the host arrow');
       const beforeFrames=cross.frames;await pause(450);game=await input('input-state');
@@ -188,7 +196,7 @@ app.whenReady().then(async()=>{
       const pausedFrames=game.frames;await pause(350);game=await input('input-state');
       assert.equal(game.foreground,Number(otherRoot.sentinel),'queued child focus stole foreground from another application');
       assert.equal(game.frames,pausedFrames,'the background drawing fixture did not pause');
-      assert.equal(addon.refreshChildCursor(selected),false,'background cursor refresh was not rejected');
+      assert.equal(addon.refreshChildCursor(selected,1),false,'background cursor refresh was not rejected');
       assert.equal((await input('click-toolbar')).event,'focus-complete');
       await until(async()=>{game=await input('input-state');return game.active&&game.focused;},'caption activation did not restore child keyboard focus');
       const restoredKeys=game.keyCount;game=await input('type-key');assert(game.keyCount>restoredKeys);

@@ -94,27 +94,29 @@ function test(name, fn) { tests.push([name, fn]); }
 const down = (f, x=100, y=100) => f.hooks.emit('mousedown', { x, y, button: 1 });
 const up = (f) => f.hooks.emit('mouseup', { x: 100, y: 100, button: 1 });
 test('rapid switching keeps the newest cursor refresh while invalidating queued requests from previous tabs', async () => {
-  const f=fixture(),host={},queued=[];f.app.isolatedHost=host;
+  const f=fixture(),acks=[],host={async completeCursor(request,accepted){acks.push({request,accepted});}},queued=[];f.app.isolatedHost=host;
   const tabs=[1,2].map(id=>({id,windows:[{id,hostedSurface:{id:id+100,token:id+200},
-    refreshCursor(current){return new Promise(resolve=>queued.push({current,resolve}));}}]}));
+    refreshCursor(request,current){return new Promise(resolve=>queued.push({request,current,resolve}));}}]}));
   f.app.selectedContainer=tabs[0];
-  const first=f.app.refreshNativeCursor(host,tabs[0].windows[0].hostedSurface);
+  const first=f.app.refreshNativeCursor(host,{...tabs[0].windows[0].hostedSurface,request:1});
   assert(queued[0].current());f.app.selectedContainer=tabs[1];
-  const second=f.app.refreshNativeCursor(host,tabs[1].windows[0].hostedSurface);
+  const second=f.app.refreshNativeCursor(host,{...tabs[1].windows[0].hostedSurface,request:2});
   assert.equal(queued.length,2);assert.equal(queued[0].current(),false);assert(queued[1].current());
-  const third=f.app.refreshNativeCursor(host,tabs[1].windows[0].hostedSurface);
+  const third=f.app.refreshNativeCursor(host,{...tabs[1].windows[0].hostedSurface,request:3});
   assert.equal(queued[1].current(),false);assert(queued[2].current());
   f.app.isBossHidden=true;assert.equal(queued[2].current(),false);
-  queued.forEach(task=>task.resolve(false));await Promise.all([first,second,third]);
+  queued.forEach(task=>task.resolve({accepted:true}));await Promise.all([first,second,third]);
+  assert.deepEqual(acks.map(value=>[value.request.request,value.accepted]),[[1,false],[2,false],[3,false]]);
 });
 test('cursor handoff ignores replaced hosts, hidden tabs, changed tokens and group visibility transitions', async () => {
-  const f=fixture(),host={};let calls=0;f.app.isolatedHost=host;
-  const surface={id:101,token:201},tab={id:1,windows:[{id:10,hostedSurface:surface,refreshCursor(){calls++;return Promise.resolve(true);}}]};
+  const f=fixture(),acks=[],host={async completeCursor(request,accepted){acks.push(accepted);}};let calls=0;f.app.isolatedHost=host;
+  const surface={id:101,token:201,request:1},tab={id:1,windows:[{id:10,hostedSurface:surface,refreshCursor(){calls++;return Promise.resolve({accepted:true});}}]};
   f.app.selectedContainer=tab;
-  f.app.refreshNativeCursor({},surface);f.app.refreshNativeCursor(host,{...surface,token:999});
-  f.app.hiddenContainers.add(tab.id);f.app.refreshNativeCursor(host,surface);f.app.hiddenContainers.clear();
-  f.visibility.busy=true;f.app.refreshNativeCursor(host,surface);f.visibility.busy=false;
+  await f.app.refreshNativeCursor({},surface);await f.app.refreshNativeCursor(host,{...surface,token:999});
+  f.app.hiddenContainers.add(tab.id);await f.app.refreshNativeCursor(host,surface);f.app.hiddenContainers.clear();
+  f.visibility.busy=true;await f.app.refreshNativeCursor(host,surface);f.visibility.busy=false;
   assert.equal(calls,0);await f.app.refreshNativeCursor(host,surface);assert.equal(calls,1);
+  assert.deepEqual(acks,[false,false,false,true]);
 });
 test('Ctrl+1 through Ctrl+9 route directly to tab numbers while a hosted app is active', () => {
   const f = fixture(), tab = { id: 1, windows: [{ id: 10 }] };

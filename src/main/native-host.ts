@@ -8,6 +8,7 @@ import type { NativeImage } from 'electron';
 import type { RecoveryWindow, WindowBounds, WindowSizing } from '../shared/window/protocol';
 
 export interface HostIdentity { id: string; process_id: number; stamp: string; }
+export interface CursorRefreshRequest {id:number;token:number;request:number;}
 export interface HostState {
   bounds: WindowBounds; contentBounds: WindowBounds; dpi: number;
   visible: boolean; minimized: boolean; maximized: boolean; focused: boolean;
@@ -104,6 +105,9 @@ export class NativeHost extends EventEmitter {
   public setDragRegion(region: {right:number;top:number;width:number;height:number}) {
     return this.request({type:'drag-region',region});
   }
+  public completeCursor(surface:CursorRefreshRequest,accepted:boolean) {
+    return this.request({type:'cursor-refreshed',surface:String(surface.id),token:surface.token,request:surface.request,accepted});
+  }
   public async control(operation: string) {
     const state = await this.request({ type: 'control', operation });
     this.setState(state); return state;
@@ -144,7 +148,11 @@ export class NativeHost extends EventEmitter {
         if(frame.event==='focus-requested'||frame.event==='cursor-refresh-requested') {
           const id=nativeHandle(frame.surface);
           if(!Number.isInteger(frame.token)||frame.token<=0||frame.token>0x7fffffff)throw new Error('原生焦点请求无效');
-          this.emit(frame.event,{id,token:frame.token});continue;
+          if(frame.event==='cursor-refresh-requested') {
+            if(!Number.isInteger(frame.request)||frame.request<=0||frame.request>0x7fffffff)throw new Error('原生光标请求无效');
+            this.emit(frame.event,{id,token:frame.token,request:frame.request});
+          }else{this.emit(frame.event,{id,token:frame.token});}
+          continue;
         }
         if (['close-requested', 'recovering'].includes(frame.event)) { this.emit(frame.event); continue; }
         const pending = this.pending.get(frame.seq); if (!pending) continue;

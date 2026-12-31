@@ -391,6 +391,13 @@ Napi::Object multrinInspectChild(const Napi::CallbackInfo& info) {
     GUITHREADINFO gui{}; gui.cbSize = sizeof(gui);
     GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, NULL), &gui);
     result.Set("focused", Napi::Boolean::New(env, gui.hwndFocus == hwnd || IsChild(hwnd, gui.hwndFocus)));
+    result.Set("activeWindow",Napi::Number::New(env,reinterpret_cast<intptr_t>(gui.hwndActive)));
+    result.Set("capture",Napi::Number::New(env,reinterpret_cast<intptr_t>(gui.hwndCapture)));
+    CURSORINFO cursor{};cursor.cbSize=sizeof(cursor);GetCursorInfo(&cursor);
+    result.Set("cursorShown",Napi::Boolean::New(env,(cursor.flags&CURSOR_SHOWING)!=0));
+    result.Set("cursorHandle",Napi::Number::New(env,reinterpret_cast<intptr_t>(cursor.hCursor)));
+    POINT pointer{};GetCursorPos(&pointer);
+    result.Set("mouseWindow",Napi::Number::New(env,reinterpret_cast<intptr_t>(WindowFromPoint(pointer))));
     return result;
 }
 
@@ -399,9 +406,18 @@ Napi::Boolean multrinRefreshChildCursor(const Napi::CallbackInfo& info) {
     HWND hwnd=multrinHwnd(entry.Get("id")),host=multrinHwnd(entry.Get("host"));
     HWND surface=multrinHwnd(embedding.Get("surface"));
     auto token=embedding.Get("token").As<Napi::Number>().Uint32Value();
+    if(info.Length()<2||!info[1].IsNumber())return Napi::Boolean::New(info.Env(),false);
+    const double requestValue=info[1].As<Napi::Number>().DoubleValue();
+    if(!(requestValue>=1&&requestValue<=0x7fffffff)||requestValue!=static_cast<DWORD>(requestValue))return Napi::Boolean::New(info.Env(),false);
+    const auto request=static_cast<ULONG_PTR>(requestValue);
     MultrinDpiScope physical(hwnd,true);
     POINT original{};if(!GetCursorPos(&original))return Napi::Boolean::New(info.Env(),false);
-    HWND target=WindowFromPoint(original);DWORD targetPid=0;
+    HWND hovered=WindowFromPoint(original);GUITHREADINFO initial{};initial.cbSize=sizeof(initial);
+    if(!GetGUIThreadInfo(GetWindowThreadProcessId(hwnd,NULL),&initial))return Napi::Boolean::New(info.Env(),false);
+    const HWND capture=initial.hwndCapture;
+    // A selected game may keep capture without a button drag. Refresh that
+    // input owner, but never another application's capture or a held button.
+    HWND target=capture?capture:hovered;DWORD targetPid=0;
     DWORD targetThread=GetWindowThreadProcessId(target,&targetPid);
     auto current=[&]() {
         POINT point{};DWORD pid=0;GUITHREADINFO gui{};gui.cbSize=sizeof(gui);
@@ -410,10 +426,12 @@ Napi::Boolean multrinRefreshChildCursor(const Napi::CallbackInfo& info) {
             reinterpret_cast<ULONG_PTR>(GetPropW(hwnd,multrinChildTag))!=token||
             GetPropW(host,L"Multrin.Host.ActiveSurface.v1")!=reinterpret_cast<HANDLE>(surface)||
             reinterpret_cast<ULONG_PTR>(GetPropW(host,L"Multrin.Host.ActiveToken.v1"))!=token||
+            reinterpret_cast<ULONG_PTR>(GetPropW(host,L"Multrin.Host.CursorRequest.v1"))!=request||
+            (hovered!=hwnd&&!IsChild(hwnd,hovered))||
             (target!=hwnd&&!IsChild(hwnd,target))||
             !targetThread||GetWindowThreadProcessId(target,&pid)!=targetThread||pid!=targetPid||
-            !GetCursorPos(&point)||point.x!=original.x||point.y!=original.y||WindowFromPoint(point)!=target||
-            !GetGUIThreadInfo(targetThread,&gui)||gui.hwndCapture||
+            !GetCursorPos(&point)||point.x!=original.x||point.y!=original.y||WindowFromPoint(point)!=hovered||
+            !GetGUIThreadInfo(targetThread,&gui)||gui.hwndCapture!=capture||
             (gui.flags&(GUI_INMENUMODE|GUI_INMOVESIZE|GUI_POPUPMENUMODE|GUI_SYSTEMMENUMODE))||
             (gui.hwndFocus!=hwnd&&!IsChild(hwnd,gui.hwndFocus)))return false;
         for(int button:{VK_LBUTTON,VK_RBUTTON,VK_MBUTTON,VK_XBUTTON1,VK_XBUTTON2})
@@ -435,8 +453,10 @@ Napi::Boolean multrinRefreshChildCursor(const Napi::CallbackInfo& info) {
     // the software may intentionally use SetCursor(NULL) and draw its own.
     if(!current()||!SendMessageTimeoutW(target,WM_MOUSEMOVE,keys,MAKELPARAM(point.x,point.y),
         SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return Napi::Boolean::New(info.Env(),false);
-    if(!current()||!SendMessageTimeoutW(target,WM_SETCURSOR,reinterpret_cast<WPARAM>(target),MAKELPARAM(HTCLIENT,WM_MOUSEMOVE),
-        SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result))return Napi::Boolean::New(info.Env(),false);
+    // Windows does not send WM_SETCURSOR during capture. Preserve that policy
+    // rather than making the host's system cursor reappear over a game.
+    if(!capture&&(!current()||!SendMessageTimeoutW(target,WM_SETCURSOR,reinterpret_cast<WPARAM>(target),MAKELPARAM(HTCLIENT,WM_MOUSEMOVE),
+        SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&result)))return Napi::Boolean::New(info.Env(),false);
     return Napi::Boolean::New(info.Env(),current());
 }
 

@@ -18,7 +18,7 @@ import { Container } from '../container';
 import { loadWindowIcon } from '../window-icon';
 import { iohook, appWindows, windowRecovery, windowExecutor, visibilityController } from '..';
 import { MenuWindow } from './menu';
-import { NativeHost } from '../native-host';
+import { NativeHost, type CursorRefreshRequest } from '../native-host';
 import { randomInt } from 'node:crypto';
 
 const containsPoint = (bounds: any, point: any) => {
@@ -364,18 +364,26 @@ export class AppWindow extends DesktopWindow {
     });
   }
 
-  private refreshNativeCursor(host:NativeHost,surface:{id:number;token:number}):Promise<void> {
+  private async refreshNativeCursor(host:NativeHost,surface:CursorRefreshRequest):Promise<void> {
     const selected=this.selectedContainer,window=selected?.windows[0];
     const valid=()=>this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing&&!this.isBossHidden&&
       !this.isSwitchingContainer&&!visibilityController?.busy&&this.selectedContainer===selected&&
       !!selected&&!this.hiddenContainers.has(selected.id)&&window?.hostedSurface?.id===surface.id&&window?.hostedSurface?.token===surface.token;
-    if(!window||!valid())return Promise.resolve();
-    // A slow request from the previous tab must not discard the latest one.
-    // The executor checks this guard again immediately before native work.
-    const sequence=++this.nativeCursorSequence;
-    const current=()=>sequence===this.nativeCursorSequence&&valid();
-    return window.refreshCursor(current).then(accepted=>windowRecovery.log(`native cursor refresh hwnd=${window.id} accepted=${accepted===true}`))
-      .catch(error=>windowRecovery.log(`native cursor refresh: ${error.message}`));
+    let accepted=false;
+    try {
+      if(!window||!valid())return;
+      const sequence=++this.nativeCursorSequence;
+      const current=()=>sequence===this.nativeCursorSequence&&valid();
+      const result=await window.refreshCursor(surface.request,current);
+      accepted=result?.accepted===true&&current();
+      windowRecovery.log(`native cursor refresh hwnd=${window.id} request=${surface.request} delivered=${accepted} state=${JSON.stringify(result?.state||{}).slice(0,1000)}`);
+    }catch(error){windowRecovery.log(`native cursor refresh: ${error.message}`);}
+    finally {
+      // Even a busy/hidden/stale selection reports a decline. The native
+      // handoff can retry instead of treating emission as completed work.
+      if(this.isolatedHost===host&&!this.isDestroyed()&&!this.isClosing)
+        await host.completeCursor(surface,accepted).catch(error=>windowRecovery.log(`native cursor acknowledgement: ${error.message}`));
+    }
   }
 
   public ensureNativeHost(): Promise<NativeHost> {
@@ -413,7 +421,7 @@ export class AppWindow extends DesktopWindow {
         .catch(error=>windowRecovery.log(`native keyboard focus: ${error.message}`))
         .finally(()=>{this.nativeFocusPending=false;});
     });
-    host.on('cursor-refresh-requested',(surface:{id:number;token:number})=>{this.refreshNativeCursor(host,surface);});
+    host.on('cursor-refresh-requested',(surface:CursorRefreshRequest)=>{this.refreshNativeCursor(host,surface);});
     const view = this.getHandle();
     let viewAttached = false;
     const task = host.ready.then(async () => {

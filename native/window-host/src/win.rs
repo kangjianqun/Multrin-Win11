@@ -19,6 +19,7 @@ const FOCUS_SELECTED:u32=WM_APP+95;
 const HOST_TAG: &str = "Multrin.Host.Session.v1";
 const ACTIVE_SURFACE:&str="Multrin.Host.ActiveSurface.v1";
 const ACTIVE_TOKEN:&str="Multrin.Host.ActiveToken.v1";
+const CURSOR_REQUEST:&str="Multrin.Host.CursorRequest.v1";
 const SURFACE_TAG: &str = "Multrin.Surface.Session.v1";
 const SEALED_TAG: &str = "Multrin.Surface.Sealed.v1";
 const WRITER_TAG: &str = "Multrin.Surface.Writer.v1";
@@ -233,12 +234,13 @@ struct Host {
     view: Option<Identity>, surfaces: HashMap<usize, Surface>, disconnected: bool,
     recovery_job: Option<Child>, recovery_ok: bool, retry: Instant, last_state: Value,
     active:Option<usize>,
-    cursor_owner:Cell<Option<(usize,u32)>>,
-    cursor_pending:Cell<Option<(Instant,Instant)>>,
+    cursor:RefCell<cursor::Handoff>,cursor_clock:Instant,
 }
 impl Drop for Host { fn drop(&mut self) { unsafe { CloseHandle(self.parent); } } }
 impl Host {
-    fn invalidate_cursor(&self) { self.cursor_owner.set(None);self.cursor_pending.set(None); }
+    unsafe fn invalidate_cursor(&self) {
+        self.cursor.borrow_mut().reset();RemovePropW(self.window,wide(CURSOR_REQUEST).as_ptr());
+    }
     unsafe fn publish_selection(&self) {
         // Worker requests must be rejected as soon as another tab is chosen.
         RemovePropW(self.window,wide(ACTIVE_SURFACE).as_ptr());
@@ -254,26 +256,20 @@ impl Host {
     }
     unsafe fn sync_cursor(&self) {
         let surface=self.active.and_then(|id|self.surfaces.get(&id));
+        let mut point=zeroed();let hovered=if GetCursorPos(&mut point)!=0{WindowFromPoint(point)}else{null_mut()};
         let context=surface.filter(|surface|!self.disconnected&&GetForegroundWindow()==self.window&&
             IsIconic(self.window)==0&&attached_software(surface)&&IsWindowVisible(surface.software)!=0&&
+            (hovered==surface.software||IsChild(surface.software,hovered)!=0)&&
             (GetFocus()==surface.software||IsChild(surface.software,GetFocus())!=0));
-        let owner=context.map(|surface|(surface.window as usize,surface.token));
-        let now=Instant::now();
-        if owner!=self.cursor_owner.get() {
-            self.cursor_owner.set(owner);
-            // Activation is posted to a different process. Let it settle
-            // before asking the current software to refresh its own cursor.
-            self.cursor_pending.set(owner.map(|_|(now+Duration::from_millis(80),now+Duration::from_secs(1))));
-        }
-        if let (Some(surface),Some((ready,expiry)))=(context,self.cursor_pending.get()) {
-            if now>expiry {self.cursor_pending.set(None);return;}
-            if now<ready{return;}
-            let mut point=zeroed();if GetCursorPos(&mut point)==0{return;}
-            let hovered=WindowFromPoint(point);
-            if hovered!=surface.software&&IsChild(surface.software,hovered)==0{return;}
-            self.cursor_pending.set(None);
-            output(json!({"version":VERSION,"session":self.session,"event":"cursor-refresh-requested",
-                "surface":(surface.window as usize).to_string(),"token":surface.token}));
+        let owner=context.map(|surface|cursor::Owner{surface:surface.window as usize,token:surface.token});
+        let mut handoff=self.cursor.borrow_mut();let previous=handoff.owner();
+        let request=handoff.poll(owner,self.cursor_clock.elapsed().as_millis() as u64);
+        if previous!=owner||handoff.pending()!=Some(prop(self.window,CURSOR_REQUEST) as u32){RemovePropW(self.window,wide(CURSOR_REQUEST).as_ptr());}
+        if let Some(request)=request {
+            if SetPropW(self.window,wide(CURSOR_REQUEST).as_ptr(),request.id as usize as HANDLE)!=0 {
+                output(json!({"version":VERSION,"session":self.session,"event":"cursor-refresh-requested",
+                    "surface":request.owner.surface.to_string(),"token":request.owner.token,"request":request.id}));
+            }
         }
     }
     unsafe fn sync_application_activation(&self) {
@@ -345,7 +341,7 @@ impl Host {
         let host = Self { window, parent: process, parent_id: parent.process_id, recovery, session,
             view: None, surfaces: HashMap::new(), disconnected: false, recovery_job: None,
             recovery_ok: false, retry: Instant::now(), last_state: Value::Null,active:None,
-            cursor_owner:Cell::new(None),cursor_pending:Cell::new(None) };
+            cursor:RefCell::new(cursor::Handoff::default()),cursor_clock:Instant::now() };
         host.icon(&icon);
         Ok(host)
     }
@@ -517,6 +513,15 @@ impl Host {
                 };
                 if self.active!=previous{self.publish_selection();}
                 self.layout();self.sync_application_activation();Ok(state(self.window))
+            }
+            Command::CursorRefreshed{surface,token,request,accepted}=>{
+                if self.sealed(){return Ok(json!(false));}
+                let owner=cursor::Owner{surface:hwnd(&surface)? as usize,token};
+                if token==0||request==0||request>0x7fff_ffff{return Err("invalid-cursor-request");}
+                let completed=self.cursor.borrow_mut().complete(cursor::Request{owner,id:request},accepted,
+                    self.cursor_clock.elapsed().as_millis() as u64);
+                if completed&&prop(self.window,CURSOR_REQUEST)==request as usize{RemovePropW(self.window,wide(CURSOR_REQUEST).as_ptr());}
+                Ok(json!(completed))
             }
             Command::DragRegion{region}=>{
                 if self.sealed()||[region.right,region.top,region.width,region.height].iter().any(|v|!(0..=65535).contains(v))||region.width==0||region.height==0{return Err("invalid-drag-region");}

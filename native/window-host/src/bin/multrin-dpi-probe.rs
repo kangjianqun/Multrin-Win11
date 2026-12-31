@@ -21,6 +21,9 @@ fn main() { unsafe {
     static FRAMES:AtomicUsize=AtomicUsize::new(0);
     static HOVER:AtomicBool=AtomicBool::new(false);
     static CURSOR_PAINTS:AtomicUsize=AtomicUsize::new(0);
+    static LATE_RESET:AtomicBool=AtomicBool::new(false);
+    static LATE_RESETS:AtomicUsize=AtomicUsize::new(0);
+    static CAPTURE_ON_FOCUS:AtomicBool=AtomicBool::new(false);
     static CURSOR_POINT:std::sync::Mutex<(i32,i32)>=std::sync::Mutex::new((0,0));
     unsafe fn report_input(window:HWND) {
         let mut cursor:CURSORINFO=zeroed();cursor.cbSize=std::mem::size_of::<CURSORINFO>() as u32;GetCursorInfo(&mut cursor);
@@ -29,6 +32,7 @@ fn main() { unsafe {
             "focused":GetFocus()==window||IsChild(window,GetFocus())!=0,"foreground":GetForegroundWindow() as usize,
             "keyCount":KEYS.load(Ordering::Relaxed),"lastKey":LAST_KEY.load(Ordering::Relaxed),"frames":FRAMES.load(Ordering::Relaxed),
             "hover":HOVER.load(Ordering::Relaxed),"softwareCursorPaints":CURSOR_PAINTS.load(Ordering::Relaxed),
+            "lateResets":LATE_RESETS.load(Ordering::Relaxed),"capture":GetCapture() as usize,
             "pointerX":pointer.x,"pointerY":pointer.y,
             "cursor":cursor.hCursor as usize,"cursorShown":cursor.flags&CURSOR_SHOWING!=0,
             "cross":LoadCursorW(null_mut(),IDC_CROSS) as usize}));io::stdout().flush().unwrap();
@@ -47,6 +51,12 @@ fn main() { unsafe {
                 // Legacy games can drop their hover state while another tab
                 // owns focus. A stationary pointer will need a fresh message.
                 HOVER.store(false,Ordering::Relaxed);
+                if LATE_RESET.load(Ordering::Relaxed)&&
+                    (message==WM_SETFOCUS||(message==WM_ACTIVATEAPP&&w!=0)||(message==WM_SHOWWINDOW&&w!=0)) {
+                    SetTimer(window,2,600,None);
+                }
+                if message==WM_SETFOCUS&&CAPTURE_ON_FOCUS.load(Ordering::Relaxed){SetCapture(window);}
+                if message==WM_KILLFOCUS&&GetCapture()==window{ReleaseCapture();}
             }
             if message==WM_MOUSEMOVE {
                 *CURSOR_POINT.lock().unwrap()=(l as i16 as i32,(l>>16) as i16 as i32);
@@ -63,6 +73,13 @@ fn main() { unsafe {
                 SetCursor(if SOFT_CURSOR.load(Ordering::Relaxed){null_mut()}else{LoadCursorW(null_mut(),IDC_CROSS)});return 1;
             }
             if message==WM_TIMER {
+                if w==2 {
+                    KillTimer(window,2);
+                    if ACTIVE.load(Ordering::Relaxed)&&IsWindowVisible(window)!=0&&GetFocus()==window {
+                        HOVER.store(false,Ordering::Relaxed);SetCursor(null_mut());LATE_RESETS.fetch_add(1,Ordering::Relaxed);
+                    }
+                    return 0;
+                }
                 if ACTIVE.load(Ordering::Relaxed)&&IsWindowVisible(window)!=0 {
                     FRAMES.fetch_add(1,Ordering::Relaxed);InvalidateRect(window,null(),0);
                 }return 0;
@@ -166,6 +183,9 @@ fn main() { unsafe {
                 else if line.contains("cursor-cross"){PostThreadMessageW(thread,WM_APP+10,0,0);}
                 else if line.contains("click-toolbar"){PostThreadMessageW(thread,WM_APP+11,0,0);}
                 else if line.contains("switch-tab"){PostThreadMessageW(thread,WM_APP+12,0,0);}
+                else if line.contains("late-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,1,0);}
+                else if line.contains("capture-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,2,0);}
+                else if line.contains("normal-cursor-mode"){PostThreadMessageW(thread,WM_APP+13,0,0);}
                 else if line.contains("click"){PostThreadMessageW(thread,WM_APP+2,0,0);}
             }else{break;}
         }
@@ -177,6 +197,11 @@ fn main() { unsafe {
         }
         if message.message==WM_APP+5{report_input(root);continue;}
         if message.message==WM_APP+6{INPUT_MODE.store(true,Ordering::Relaxed);SOFT_CURSOR.store(true,Ordering::Relaxed);SetTimer(root,1,16,None);report_input(root);continue;}
+        if message.message==WM_APP+13 {
+            LATE_RESET.store(message.wParam!=0,Ordering::Relaxed);CAPTURE_ON_FOCUS.store(message.wParam==2,Ordering::Relaxed);
+            if message.wParam==0 {KillTimer(root,2);if GetCapture()==root{ReleaseCapture();}}
+            report_input(root);continue;
+        }
         if (WM_APP+7..=WM_APP+10).contains(&message.message)||message.message==WM_APP+12 {
             let kind=message.message;
             if kind==WM_APP+8{let host=GetAncestor(root,GA_ROOT);SetForegroundWindow(host);SetFocus(host);}

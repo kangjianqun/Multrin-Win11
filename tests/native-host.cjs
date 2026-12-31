@@ -54,8 +54,11 @@ function fixture(timeout=500) {
   assert.equal(focused.id,44);assert.equal(focused.token,123);
   let cursor;
   f.client.on('cursor-refresh-requested',surface=>{cursor=surface;});
-  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'cursor-refresh-requested',surface:'44',token:123})+'\n'));
-  assert.equal(cursor.id,44);assert.equal(cursor.token,123);
+  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'cursor-refresh-requested',surface:'44',token:123,request:7})+'\n'));
+  assert.equal(cursor.id,44);assert.equal(cursor.token,123);assert.equal(cursor.request,7);
+  const acknowledged=f.client.completeCursor(cursor,false),frame=f.frames.at(-1);
+  assert.equal(frame.type,'cursor-refreshed');assert.equal(frame.request,7);assert.equal(frame.accepted,false);
+  f.reply(frame,true);await acknowledged;
   f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'focus-requested',surface:'44',token:0})+'\n'));
   assert.equal(f.child.ends,1);assert.equal(f.child.kills,0);
   console.log('PASS native focus events preserve surface identity and reject invalid session tokens without ending software');
@@ -63,4 +66,8 @@ function fixture(timeout=500) {
   f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'cursor-refresh-requested',surface:'44',token:0})+'\n'));
   assert.equal(f.child.ends,1);assert.equal(f.child.kills,0);
   console.log('PASS cursor refresh events reject stale or invalid surface identity without terminating hosted software');
+  f=fixture();await f.client.ready;
+  f.child.stdout.emit('data',Buffer.from(JSON.stringify({version:1,session:f.frames[0].session,event:'cursor-refresh-requested',surface:'44',token:123})+'\n'));
+  assert.equal(f.child.ends,1);assert.equal(f.child.kills,0);
+  console.log('PASS cursor refresh acknowledgements retain request identity and missing request IDs are rejected');
 })().catch(error=>{console.error(error);process.exitCode=1;});
