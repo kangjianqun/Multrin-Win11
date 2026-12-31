@@ -264,8 +264,8 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
   const inputRegion=await host.webContents.executeJavaScript(`(()=>{const r=document.querySelector('[aria-label="移动主窗口"]').getBoundingClientRect(),s=devicePixelRatio;return{right:Math.max(0,Math.round((innerWidth-r.right)*s)),top:Math.round(r.top*s),width:Math.round(r.width*s),height:Math.round(r.height*s)};})()`);
   await host.isolatedHost.setDragRegion(inputRegion);
   if(!normalClose) {
-    // Read-only geometry channel for the disposable test supervisor. Never
-    // reuse tab coordinates measured before a software size-limit switch.
+    // Test-only geometry channel. Reveal an overflowing tab through its
+    // ordinary HTML scroll container, without selecting it or native focus.
     let measuring=false,last=0;
     const timer=setInterval(async()=>{
       if(measuring||host.isDestroyed()||!existsSync(`${resultFile}.tab-request`))return;
@@ -274,7 +274,7 @@ export async function verifyIsolatedHost(host: any, controller: any, resultFile:
       measuring=true;last=query.seq;
       try {
         const id=containers[query.index].id;
-        const point=await host.webContents.executeJavaScript(`(()=>{const e=document.querySelector('[data-tab-id="${id}"]');if(!e)return{ok:false};const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return{ok:r.width>40&&hit?.closest('[data-tab-id]')===e,x:Math.round(x*devicePixelRatio),y:Math.round(y*devicePixelRatio),width:Math.round(innerWidth*devicePixelRatio),height:Math.round(innerHeight*devicePixelRatio)};})()`);
+        const point=await host.webContents.executeJavaScript(`(()=>{const e=document.querySelector('[data-tab-id="${id}"]');if(!e)return{ok:false};const c=e.parentElement,box=c.getBoundingClientRect();let r=e.getBoundingClientRect();c.scrollLeft=Math.max(0,c.scrollLeft+r.left-box.left);r=e.getBoundingClientRect();const left=Math.max(r.left,box.left),right=Math.min(r.right-34,box.right),x=left+(right-left)/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return{ok:right-left>4&&hit?.closest('[data-tab-id]')===e,x:Math.round(x*devicePixelRatio),y:Math.round(y*devicePixelRatio),width:Math.round(innerWidth*devicePixelRatio),height:Math.round(innerHeight*devicePixelRatio),rect:r.toJSON(),container:box.toJSON(),hitTab:hit?.closest('[data-tab-id]')?.getAttribute('data-tab-id')};})()`);
         writeFileSync(`${resultFile}.tab-response`,JSON.stringify({...point,seq:query.seq}));
       }catch(error){writeFileSync(`${resultFile}.tab-response`,JSON.stringify({ok:false,seq:query.seq,error:String(error)}));}
       finally{measuring=false;}

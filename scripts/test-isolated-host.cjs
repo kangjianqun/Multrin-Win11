@@ -107,14 +107,16 @@ app.whenReady().then(async()=>{
       let measureSequence=0;
       const tabPoint=async index=>{
         let last='',stable=0,point;
-        await until(async()=>{
+        try { await until(async()=>{
           const seq=++measureSequence;fs.writeFileSync(`${resultFile}.tab-request`,JSON.stringify({seq,index}));
           await until(()=>{try{point=JSON.parse(fs.readFileSync(`${resultFile}.tab-response`,'utf8'));return point.seq===seq;}catch(_){return false;}},'UI did not measure its current tab bounds');
           const root=addon.inspectChildWindow(Number(nativeHost.id));
           if(!point.ok||Math.abs(point.width-root.clientWidth)>2||Math.abs(point.height-root.clientHeight)>2){stable=0;return false;}
           const geometry=`${point.x}/${point.y}/${point.width}/${point.height}`;
           stable=geometry===last?stable+1:0;last=geometry;return stable>=2;
-        },'tab bounds did not settle to the current native viewport');return point;
+        },'tab bounds did not settle to the current native viewport'); }
+        catch(error){console.error('Current tab hit geometry',JSON.stringify({point,root:addon.inspectChildWindow(Number(nativeHost.id))}));throw error;}
+        return point;
       };
       const before=addon.inspectChildWindow(Number(nativeHost.id));
       const region=result.dragRegion;assert(region&&region.width>0);
